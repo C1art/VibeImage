@@ -14,6 +14,7 @@ use compose::Composer;
 use document::{Document, LayerId, PROJECT_EXTENSION};
 use library::{Library, LibraryError};
 use pixels::{PixelBuffer, QuarterTurn, Size};
+use update::Update;
 
 use crate::{
     editor::{Close, EditorSource, ExportSettings},
@@ -54,6 +55,9 @@ pub enum FileResult {
         ids: Vec<LayerId>,
         image: Arc<PixelBuffer>,
     },
+    UpdateFound(Update),
+    UpdateDownloaded(PathBuf),
+    UpdateFailed(String),
     /// Something worth telling the user.
     Notice(String),
 }

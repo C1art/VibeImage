@@ -13,6 +13,7 @@ pub enum Command {
     /// Opens the current image in the editor.
     Edit,
     NewCanvas,
+    ShowUpdate,
     ShowSettings,
     SaveOrientation,
     CopyImage,

@@ -64,6 +64,12 @@ impl App {
                 });
                 return true;
             }
+            Command::ShowUpdate => {
+                self.dialog = self.update.available().map(|version| Dialog::Update {
+                    version: version.to_owned(),
+                });
+                return true;
+            }
             Command::ConfirmDialog => {
                 self.confirm_dialog();
                 return true;
@@ -131,6 +137,7 @@ impl App {
             Some(Dialog::NewCanvas { size, transparent }) => {
                 self.create_canvas(size, transparent);
             }
+            Some(Dialog::Update { .. }) => self.download_update(),
             None => {}
         }
     }
@@ -203,6 +210,13 @@ impl App {
             FileResult::LibraryChanged(library) => {
                 self.library = library;
                 self.apply_theme();
+                self.look_for_updates();
+            }
+            FileResult::UpdateFound(update) => self.update.found(update),
+            FileResult::UpdateDownloaded(path) => self.install_update(&path),
+            FileResult::UpdateFailed(reason) => {
+                self.update.retry();
+                self.notify(format!("Can't download the update: {reason}"));
             }
             FileResult::EditorReady(source) => self.start_editor(*source),
             FileResult::LayerReady { name, image } => self.add_to_editor(&name, image),

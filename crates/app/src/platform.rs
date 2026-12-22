@@ -2,11 +2,19 @@
 
 use std::path::{Path, PathBuf};
 
+use winit::window::WindowAttributes;
+
 #[cfg(windows)]
 mod system {
     use std::{os::windows::process::CommandExt, process::Command};
 
-    use super::{Path, PathBuf};
+    use winit::{
+        dpi::PhysicalSize,
+        platform::windows::{IconExtWindows, WindowAttributesExtWindows},
+        window::Icon,
+    };
+
+    use super::{Path, PathBuf, WindowAttributes};
 
     pub fn pick_image() -> Option<PathBuf> {
         let mut extensions: Vec<&str> = codec::Format::ALL
@@ -28,6 +36,23 @@ mod system {
             .save_file()
     }
 
+    /// Shows the program's own icon in the title bar and the taskbar.
+    pub fn with_icon(attributes: WindowAttributes) -> WindowAttributes {
+        // The number is the one that build.rs gives the icon.
+        let icon = |size| Icon::from_resource(1, Some(PhysicalSize::new(size, size))).ok();
+        attributes
+            .with_window_icon(icon(32))
+            .with_taskbar_icon(icon(64))
+    }
+
+    pub fn run_installer(path: &Path) -> Result<(), String> {
+        Command::new(path)
+            .arg("/SILENT")
+            .spawn()
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+
     pub fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
         trash::delete(path).map_err(|error| error.to_string())
     }
@@ -45,7 +70,7 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
-    use super::{Path, PathBuf};
+    use super::{Path, PathBuf, WindowAttributes};
 
     /// Answers every file dialog, because there are none here.
     const DIALOG_ANSWER: &str = "VIBEIMAGE_DIALOG_PATH";
@@ -58,6 +83,14 @@ mod system {
         pick_image().map(|path| path.with_file_name(name))
     }
 
+    pub fn with_icon(attributes: WindowAttributes) -> WindowAttributes {
+        attributes
+    }
+
+    pub fn run_installer(_: &Path) -> Result<(), String> {
+        Err("only available on Windows".into())
+    }
+
     pub fn move_to_recycle_bin(_: &Path) -> Result<(), String> {
         Err("only available on Windows".into())
     }
@@ -67,4 +100,6 @@ mod system {
     }
 }
 
-pub use system::{choose_save_path, move_to_recycle_bin, pick_image, show_in_folder};
+pub use system::{
+    choose_save_path, move_to_recycle_bin, pick_image, run_installer, show_in_folder, with_icon,
+};

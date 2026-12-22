@@ -44,6 +44,8 @@ pub struct Status<'a> {
     pub recent: &'a RecentFiles,
     pub show_info: bool,
     pub show_bar: bool,
+    /// Version of an update that can be installed.
+    pub update: Option<&'a str>,
 }
 
 /// The interface drawn over the image.
@@ -194,6 +196,14 @@ pub fn show(
             .exact_size(BAR_HEIGHT)
             .show(ui, |ui| {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if let Some(version) = status.update {
+                        let update = format!("{} Update", icon::DOWNLOAD_SIMPLE);
+                        let hint = format!("VibeImage {version} is available");
+                        let update = egui::Button::new(update).selected(true);
+                        if ui.add(update).on_hover_text(hint).clicked() {
+                            commands.push(Command::ShowUpdate);
+                        }
+                    }
                     let open = "Open (Ctrl+O)";
                     button(commands, ui, icon::FOLDER_OPEN, open, false, Command::Open);
                     if let Some(image) = &status.image {

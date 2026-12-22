@@ -40,7 +40,10 @@ impl App {
     }
 
     pub(super) fn start_editor(&mut self, source: EditorSource) {
-        let Some(gpu) = &self.gpu else { return };
+        let Some(gpu) = &self.gpu else {
+            self.waiting_project = Some(source);
+            return;
+        };
         if self
             .editor
             .as_ref()
@@ -108,7 +111,7 @@ impl App {
         }
     }
 
-    fn close_editor(&mut self, close: Close) {
+    pub(super) fn close_editor(&mut self, close: Close) {
         self.editor = None;
         self.quitting = close == Close::App;
         self.update_title();

@@ -32,3 +32,6 @@ winit.workspace = true
 [target.'cfg(windows)'.dependencies]
 rfd.workspace = true
 trash.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true

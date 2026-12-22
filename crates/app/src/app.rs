@@ -1,5 +1,6 @@
 mod editing;
 mod file_actions;
+mod updating;
 
 use std::{
     collections::HashMap,
@@ -24,15 +25,18 @@ use winit::{
 
 use crate::{
     command::Command,
-    editor::{Close, Editor},
+    editor::{Close, Editor, EditorSource},
     files,
     folder::Folder,
     gpu::{Gpu, GpuError, WindowSurface},
     loader::{AppEvent, LoadedImage, Loader},
+    platform,
     player::Player,
     ui::{self, BAR_HEIGHT, Dialog, ImageStatus, Interface, Status},
     view::{Placement, Point, View},
 };
+
+use updating::UpdateState;
 
 const ZOOM_STEP: f32 = 1.25;
 const NOTICE_DURATION: Duration = Duration::from_secs(3);
@@ -82,6 +86,9 @@ pub struct App {
     editor: Option<Editor>,
     /// Set once the user has decided to close the window from within the editor.
     quitting: bool,
+    /// A project that was read before the graphics device was ready.
+    waiting_project: Option<EditorSource>,
+    update: UpdateState,
     proxy: EventLoopProxy<AppEvent>,
     library: Library,
     show_info: bool,
@@ -125,6 +132,8 @@ impl App {
             dialog: None,
             editor: None,
             quitting: false,
+            waiting_project: None,
+            update: UpdateState::default(),
             proxy,
             library: Library::default(),
             show_info: false,
@@ -460,6 +469,7 @@ impl App {
             recent: &self.library.recent,
             show_info: self.show_info,
             show_bar,
+            update: self.update.available(),
         };
         let mut commands = Vec::new();
         let repaint_after = interface.update(gpu, window, |ui| {
@@ -559,7 +569,7 @@ impl ApplicationHandler<AppEvent> for App {
             .with_inner_size(LogicalSize::new(1200.0, 800.0))
             .with_min_inner_size(LogicalSize::new(520.0, 320.0))
             .with_visible(false);
-        match event_loop.create_window(attributes) {
+        match event_loop.create_window(platform::with_icon(attributes)) {
             Ok(window) => self.window = Some(Arc::new(window)),
             Err(error) => self.fail(event_loop, GpuError::Surface(error.to_string())),
         }
@@ -577,6 +587,9 @@ impl ApplicationHandler<AppEvent> for App {
                     Err(error) => return self.fail(event_loop, error),
                 }
                 self.gpu = Some(gpu);
+                if let Some(project) = self.waiting_project.take() {
+                    self.start_editor(project);
+                }
             }
             AppEvent::ImageLoaded { path, result } => {
                 if self.requested.as_ref() == Some(&path) {

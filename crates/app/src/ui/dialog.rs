@@ -20,6 +20,9 @@ pub enum Dialog {
         losses: Vec<&'static str>,
     },
     Settings(Settings),
+    Update {
+        version: String,
+    },
     NewCanvas {
         size: Size,
         transparent: bool,
@@ -72,6 +75,14 @@ pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Co
                 ui.checkbox(transparent, "Transparent background");
                 buttons(ui, "Create", commands);
             }
+            Dialog::Update { version } => {
+                ui.heading(format!("Update to VibeImage {version}?"));
+                ui.label(
+                    "The new version is downloaded from GitHub. VibeImage then closes while it \
+                     is installed.",
+                );
+                buttons(ui, "Update", commands);
+            }
             Dialog::Settings(settings) => {
                 ui.heading("Settings");
                 show_settings(ui, settings);
@@ -103,7 +114,11 @@ fn show_settings(ui: &mut Ui, settings: &mut Settings) {
                 ui.selectable_value(&mut settings.wheel, WheelAction::Browse, "Next image");
             });
             ui.end_row();
+            ui.label("Updates");
+            ui.checkbox(&mut settings.check_for_updates, "Look for them once a day");
+            ui.end_row();
         });
+    ui.weak(concat!("VibeImage ", env!("CARGO_PKG_VERSION")));
 }
 
 fn buttons(ui: &mut Ui, confirm: &str, commands: &mut Vec<Command>) {
