@@ -20,6 +20,7 @@ update = { path = "crates/update" }
 
 arboard = { version = "3.7", default-features = false, features = ["image-data"] }
 bytemuck = { version = "1.25", features = ["derive"] }
+cosmic-text = "0.19"
 crossbeam-channel = "0.5"
 egui = { version = "0.38", features = ["default_fonts"] }
 egui-phosphor = "0.15"
