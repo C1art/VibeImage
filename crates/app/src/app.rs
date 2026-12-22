@@ -616,7 +616,7 @@ impl ApplicationHandler<AppEvent> for App {
         let attributes = Window::default_attributes()
             .with_title("VibeImage")
             .with_inner_size(LogicalSize::new(1200.0, 800.0))
-            .with_min_inner_size(LogicalSize::new(520.0, 320.0))
+            .with_min_inner_size(LogicalSize::new(640.0, 400.0))
             .with_visible(false);
         match event_loop.create_window(platform::with_icon(attributes)) {
             Ok(window) => self.window = Some(Arc::new(window)),

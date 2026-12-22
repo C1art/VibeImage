@@ -25,6 +25,9 @@ pub use gallery::{Gallery, STRIP_HEIGHT};
 /// Height of the bottom bar in logical points.
 pub const BAR_HEIGHT: f32 = 44.0;
 
+/// Space that the bar needs next to the first two buttons to show everything.
+const BAR_WIDTH: f32 = 800.0;
+
 /// What the interface shows about the current image.
 #[derive(Debug)]
 pub struct ImageStatus<'a> {
@@ -338,6 +341,12 @@ fn show_recent(ui: &mut Ui, recent: &RecentFiles, commands: &mut Vec<Command>) {
 }
 
 fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &mut Vec<Command>) {
+    let saves_rotation = image.is_file && image.is_reoriented;
+    // Rare buttons that aren't always there need extra space.
+    let needed = BAR_WIDTH
+        + if saves_rotation { 150.0 } else { 0.0 }
+        + if image.paused.is_some() { 60.0 } else { 0.0 };
+    let is_narrow = ui.available_width() < needed;
     button(
         commands,
         ui,
@@ -371,23 +380,25 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
         false,
         Command::RotateClockwise,
     );
-    button(
-        commands,
-        ui,
-        icon::FLIP_HORIZONTAL,
-        tr("Flip horizontally (H)"),
-        false,
-        Command::FlipHorizontally,
-    );
-    button(
-        commands,
-        ui,
-        icon::FLIP_VERTICAL,
-        tr("Flip vertically (V)"),
-        false,
-        Command::FlipVertically,
-    );
-    if image.is_file && image.is_reoriented {
+    if !is_narrow {
+        button(
+            commands,
+            ui,
+            icon::FLIP_HORIZONTAL,
+            tr("Flip horizontally (H)"),
+            false,
+            Command::FlipHorizontally,
+        );
+        button(
+            commands,
+            ui,
+            icon::FLIP_VERTICAL,
+            tr("Flip vertically (V)"),
+            false,
+            Command::FlipVertically,
+        );
+    }
+    if saves_rotation {
         let save = egui::Button::new(format!("{} {}", icon::FLOPPY_DISK, tr("Save rotation")))
             .selected(true);
         if ui
@@ -409,7 +420,11 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
     }
 
     ui.separator();
-    let edit = egui::Button::new(format!("{} {}", icon::PENCIL_SIMPLE, tr("Edit")));
+    let edit = egui::Button::new(if is_narrow {
+        icon::PENCIL_SIMPLE.into()
+    } else {
+        format!("{} {}", icon::PENCIL_SIMPLE, tr("Edit"))
+    });
     if ui
         .add(edit)
         .on_hover_text(tr("Open in the editor (E)"))
@@ -420,14 +435,16 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
 
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         show_settings_button(ui, commands);
-        button(
-            commands,
-            ui,
-            icon::CORNERS_OUT,
-            tr("Fullscreen (F11)"),
-            false,
-            Command::ToggleFullscreen,
-        );
+        if !is_narrow {
+            button(
+                commands,
+                ui,
+                icon::CORNERS_OUT,
+                tr("Fullscreen (F11)"),
+                false,
+                Command::ToggleFullscreen,
+            );
+        }
         button(
             commands,
             ui,
@@ -437,17 +454,19 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
             Command::ToggleInfo,
         );
         if image.is_file {
-            show_menu(ui, commands);
+            show_menu(ui, is_narrow, commands);
         }
         ui.separator();
-        button(
-            commands,
-            ui,
-            icon::PLUS,
-            tr("Zoom in (+)"),
-            false,
-            Command::ZoomIn,
-        );
+        if !is_narrow {
+            button(
+                commands,
+                ui,
+                icon::PLUS,
+                tr("Zoom in (+)"),
+                false,
+                Command::ZoomIn,
+            );
+        }
         let zoom = RichText::new(format!("{:.0}%", image.zoom * 100.0));
         let zoom_command = if image.is_fit {
             Command::ActualSize
@@ -464,6 +483,9 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
             .clicked()
         {
             commands.push(zoom_command);
+        }
+        if is_narrow {
+            return;
         }
         button(
             commands,
@@ -498,7 +520,7 @@ fn show_settings_button(ui: &mut Ui, commands: &mut Vec<Command>) {
     );
 }
 
-fn show_menu(ui: &mut Ui, commands: &mut Vec<Command>) {
+fn show_menu(ui: &mut Ui, is_narrow: bool, commands: &mut Vec<Command>) {
     let label = RichText::new(icon::DOTS_THREE).size(18.0);
     ui.menu_button(label, |ui| {
         ui.set_min_width(210.0);
@@ -511,6 +533,12 @@ fn show_menu(ui: &mut Ui, commands: &mut Vec<Command>) {
                 ui.close();
             }
         };
+        if is_narrow {
+            item(ui, tr("Flip horizontally"), "H", Command::FlipHorizontally);
+            item(ui, tr("Flip vertically"), "V", Command::FlipVertically);
+            item(ui, tr("Fullscreen"), "F11", Command::ToggleFullscreen);
+            ui.separator();
+        }
         item(ui, tr("Copy image"), "Ctrl+C", Command::CopyImage);
         item(ui, tr("Copy path"), "Ctrl+Shift+C", Command::CopyPath);
         item(ui, tr("Paste image"), "Ctrl+V", Command::Paste);
