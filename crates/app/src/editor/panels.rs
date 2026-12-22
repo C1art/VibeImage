@@ -1,8 +1,7 @@
 //! The editor's bars and the side panel.
 
 use document::{
-    Adjustments, Alignment, BlendMode, Filters, Layer, LayerContent, LayerId, RegionShape,
-    ShapeKind,
+    Adjustments, Alignment, BlendMode, Filters, Layer, LayerContent, LayerId, ShapeKind,
 };
 use egui::{Align, Align2, Color32, Layout, Rect, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
@@ -12,7 +11,7 @@ use super::{
     Close, Editor, EditorAction,
     canvas::shape_name,
     geometry::area_with_aspect,
-    tool::{ASPECTS, Tool},
+    tool::{ASPECTS, Selector, Tool},
 };
 
 const ROW_HEIGHT: f32 = 34.0;
@@ -151,16 +150,20 @@ impl Editor {
                 ui.weak("Drag to move. Shift: straight or free proportions. Ctrl: no snapping.");
             }
             Tool::Select => {
-                ui.selectable_value(
-                    &mut settings.region,
-                    RegionShape::Rectangle,
-                    format!("{} Rectangle", icon::RECTANGLE_DASHED),
-                );
-                ui.selectable_value(
-                    &mut settings.region,
-                    RegionShape::Ellipse,
-                    format!("{} Ellipse", icon::CIRCLE_DASHED),
-                );
+                for (selector, icon, hint) in [
+                    (Selector::Rectangle, icon::RECTANGLE_DASHED, "Rectangle"),
+                    (Selector::Ellipse, icon::CIRCLE_DASHED, "Ellipse"),
+                    (Selector::Freeform, icon::LASSO, "Freeform"),
+                    (Selector::Wand, icon::MAGIC_WAND, "Similar colors"),
+                ] {
+                    if icon_button(ui, icon, hint, settings.selector == selector) {
+                        settings.selector = selector;
+                    }
+                }
+                if settings.selector == Selector::Wand {
+                    percent_slider(ui, &mut settings.tolerance, 0.0, "Tolerance");
+                    ui.checkbox(&mut settings.wand_everywhere, "Everywhere");
+                }
                 if self.selection.is_some() {
                     ui.separator();
                     if ui.button("Clear area").on_hover_text("Del").clicked() {
@@ -169,13 +172,16 @@ impl Editor {
                     if ui.button("Crop to selection").clicked() {
                         self.crop_to_selection();
                     }
+                    if ui.button("Invert").on_hover_text("Ctrl+Shift+I").clicked() {
+                        self.invert_selection();
+                    }
                     if ui.button("Deselect").on_hover_text("Ctrl+D").clicked() {
                         self.selection = None;
                     }
                 }
             }
             Tool::Crop => self.show_crop_options(ui),
-            Tool::Brush | Tool::Eraser => {
+            Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal => {
                 if self.tool == Tool::Brush && !self.paints_mask {
                     color_button(ui, &mut settings.color);
                 }
@@ -188,7 +194,14 @@ impl Editor {
                 .on_hover_text("[ and ]");
                 percent_slider(ui, &mut settings.brush_hardness, 0.0, "Hardness");
                 percent_slider(ui, &mut settings.brush_opacity, 0.01, "Opacity");
-                if self.paints_mask {
+                if self.tool == Tool::Clone {
+                    ui.separator();
+                    ui.weak(if self.clone_source.is_none() {
+                        "Click the place to copy from"
+                    } else {
+                        "Alt+click to copy from another place"
+                    });
+                } else if self.tool != Tool::Heal && self.paints_mask {
                     ui.separator();
                     ui.weak(if self.tool == Tool::Brush {
                         "Mask: painting shows the layer again"
@@ -457,6 +470,7 @@ impl Editor {
         egui::CollapsingHeader::new("Adjustments")
             .default_open(!is_drawn)
             .show(ui, |ui| self.show_adjustments(ui, layer));
+        egui::CollapsingHeader::new("Levels and curves").show(ui, |ui| self.show_tones(ui, layer));
         egui::CollapsingHeader::new("Effects").show(ui, |ui| self.show_filters(ui, layer));
         egui::CollapsingHeader::new("Mask")
             .default_open(layer.mask.is_some())

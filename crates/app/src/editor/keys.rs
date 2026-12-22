@@ -3,7 +3,7 @@ use winit::{
     keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
 };
 
-use super::{Editor, EditorAction, Tool, geometry::Area};
+use super::{Editor, EditorAction, Tool, geometry::Area, selection::Selection};
 
 const ZOOM_STEP: f32 = 1.25;
 const BRUSH_STEP: f32 = 1.2;
@@ -83,8 +83,12 @@ impl Editor {
             ("j", false) => self.duplicate(),
             ("a", false) => {
                 let area = Area::whole(self.document().canvas());
-                self.selection = Some((area, document::RegionShape::Rectangle));
+                self.selection = Some(Selection {
+                    area,
+                    shape: document::RegionShape::Rectangle,
+                });
             }
+            ("i", true) => self.invert_selection(),
             ("d", false) => self.selection = None,
             ("0", _) => self.view.fit(),
             ("1", _) => self.view.zoom_to(1.0, self.view.center()),

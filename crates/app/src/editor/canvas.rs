@@ -3,19 +3,21 @@
 use std::sync::Arc;
 
 use document::{
-    Alignment, LayerContent, LayerId, Point, RegionShape, Retouch, ShapeContent, ShapeKind, Stroke,
-    StrokeMode, TextContent, Transform,
+    Alignment, CopySource, CopyStroke, LayerContent, LayerId, Point, RegionShape, Retouch,
+    ShapeContent, ShapeKind, Stroke, StrokeMode, TextContent, Transform,
 };
 use egui::{Color32, CursorIcon, PointerButton, Pos2, Rect, Response, Sense, Ui};
 use pixels::{Rgba8, Size};
 use render::GpuImage;
 
 use super::{
-    Editor,
+    CloneSource, Editor,
     geometry::{
         Area, Handle, SCALE_HANDLES, area_with_aspect, contains, drag_handle, handle_position, snap,
     },
-    tool::{ASPECTS, Tool},
+    selection::Selection,
+    tool::{ASPECTS, Selector, Tool},
+    worker::WandRequest,
 };
 use crate::view::{Placement, View};
 
@@ -36,10 +38,17 @@ pub enum Drag {
     Move { start: Transform, grab: Point },
     Handle { start: Transform, handle: Handle },
     Select { anchor: Point },
+    Freeform { points: Vec<Point> },
     Stroke { points: Vec<Point> },
     Shape { anchor: Point, id: LayerId },
     CropCorner { anchor: Point },
     CropMove { start: Area, grab: Point },
+}
+
+/// A finished or growing brush movement, and where it belongs.
+enum Mark {
+    Mask(Arc<Stroke>),
+    Retouch(Retouch),
 }
 
 impl Editor {
@@ -121,11 +130,12 @@ impl Editor {
             return;
         };
         let pointer = self.to_canvas(position);
-        let (space, shift, control) = ui.input(|input| {
+        let (space, shift, control, alt) = ui.input(|input| {
             (
                 input.key_down(egui::Key::Space),
                 input.modifiers.shift,
                 input.modifiers.command,
+                input.modifiers.alt,
             )
         });
 
@@ -141,7 +151,11 @@ impl Editor {
                 .unwrap_or(position);
             self.start_drag(self.to_canvas(origin));
         } else if response.clicked() && !space {
-            self.click(pointer);
+            if self.tool == Tool::Clone && (alt || self.clone_source.is_none()) {
+                self.clone_source = Some(CloneSource::Place(pointer));
+            } else {
+                self.click(pointer);
+            }
         }
 
         // The frame that ends a drag can bring its last movement.
@@ -150,7 +164,7 @@ impl Editor {
                 let delta = response.drag_delta() * self.pixels_per_point;
                 self.view.pan([delta.x, delta.y]);
             } else {
-                if matches!(self.drag, Some(Drag::Stroke { .. })) {
+                if matches!(self.drag, Some(Drag::Stroke { .. } | Drag::Freeform { .. })) {
                     // The pointer can move several times per frame; curves need all of it.
                     let passed: Vec<Pos2> = ui.input(|input| {
                         let moves = input.events.iter().filter_map(|event| match event {
@@ -176,8 +190,13 @@ impl Editor {
                 let hit = self.layer_at(pointer);
                 self.select_layer(hit);
             }
-            Tool::Select => self.selection = None,
-            Tool::Brush | Tool::Eraser => {
+            Tool::Select => {
+                self.selection = None;
+                if self.settings.selector == Selector::Wand {
+                    self.select_similar(pointer);
+                }
+            }
+            Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal => {
                 self.start_drag(pointer);
                 self.end_drag();
             }
@@ -190,8 +209,14 @@ impl Editor {
     fn start_drag(&mut self, pointer: Point) {
         self.drag = match self.tool {
             Tool::Move => self.start_move(pointer),
-            Tool::Select => Some(Drag::Select { anchor: pointer }),
-            Tool::Brush | Tool::Eraser => self.start_stroke(pointer),
+            Tool::Select => match self.settings.selector {
+                Selector::Rectangle | Selector::Ellipse => Some(Drag::Select { anchor: pointer }),
+                Selector::Freeform => Some(Drag::Freeform {
+                    points: vec![pointer],
+                }),
+                Selector::Wand => None,
+            },
+            Tool::Brush | Tool::Eraser | Tool::Clone | Tool::Heal => self.start_stroke(pointer),
             Tool::Shape => {
                 let id = self.add_shape(pointer);
                 Some(Drag::Shape {
@@ -240,18 +265,22 @@ impl Editor {
         let drag = Drag::Stroke {
             points: vec![pointer],
         };
-        let stroke = self.stroke_on_layer(std::slice::from_ref(&pointer))?;
-        let paints_mask = self.paints_mask;
+        if let (Tool::Clone, Some(CloneSource::Place(place))) = (self.tool, self.clone_source) {
+            let offset = Point::new(place.x - pointer.x, place.y - pointer.y);
+            self.clone_source = Some(CloneSource::Offset(offset));
+        }
+        let mark = self.mark_on_layer(std::slice::from_ref(&pointer))?;
         self.finish_edit();
-        self.edit_continuously(id, "stroke", |layer| match (&mut layer.mask, paints_mask) {
-            (Some(mask), true) => mask.strokes.push(stroke),
-            _ => layer.retouches.push(Retouch::Stroke(stroke)),
+        self.edit_continuously(id, "stroke", |layer| match (mark, &mut layer.mask) {
+            (Mark::Mask(stroke), Some(mask)) => mask.strokes.push(stroke),
+            (Mark::Mask(_), None) => {}
+            (Mark::Retouch(retouch), _) => layer.retouches.push(retouch),
         });
         Some(drag)
     }
 
     /// Converts canvas positions into a stroke in the selected layer's own pixels.
-    fn stroke_on_layer(&self, points: &[Point]) -> Option<Arc<Stroke>> {
+    fn mark_on_layer(&self, points: &[Point]) -> Option<Mark> {
         let layer = self.selected_layer()?;
         let inverse = layer
             .transform
@@ -259,7 +288,7 @@ impl Editor {
             .inverse()?;
         let Rgba8([r, g, b, _]) = self.settings.color;
         let alpha = (self.settings.brush_opacity * 255.0).round() as u8;
-        Some(Arc::new(Stroke {
+        let stroke = Stroke {
             mode: if self.tool == Tool::Eraser {
                 StrokeMode::Erase
             } else {
@@ -269,7 +298,24 @@ impl Editor {
             diameter: self.settings.brush_diameter * inverse.mean_scale(),
             hardness: self.settings.brush_hardness,
             color: Rgba8([r, g, b, alpha]),
-        }))
+        };
+        let source = match self.tool {
+            Tool::Heal => CopySource::Matching,
+            Tool::Clone => {
+                let Some(CloneSource::Offset(offset)) = self.clone_source else {
+                    return None;
+                };
+                // Only the direction and distance count, not the layer's position.
+                let (from, to) = (inverse.apply(Point::default()), inverse.apply(offset));
+                CopySource::Offset(Point::new(to.x - from.x, to.y - from.y))
+            }
+            _ if self.paints_mask && layer.mask.is_some() => {
+                return Some(Mark::Mask(Arc::new(stroke)));
+            }
+            _ => return Some(Mark::Retouch(Retouch::Stroke(Arc::new(stroke)))),
+        };
+        let copy = CopyStroke { stroke, source };
+        Some(Mark::Retouch(Retouch::Copy(Arc::new(copy))))
     }
 
     fn continue_drag(&mut self, pointer: Point, shift: bool, control: bool) {
@@ -290,7 +336,15 @@ impl Editor {
             }
             Drag::Select { anchor } => {
                 let area = area_with_aspect(*anchor, pointer, shift.then_some(1.0));
-                self.selection = Some((area, self.settings.region));
+                let shape = match self.settings.selector {
+                    Selector::Ellipse => RegionShape::Ellipse,
+                    _ => RegionShape::Rectangle,
+                };
+                self.selection = Some(Selection { area, shape });
+            }
+            Drag::Freeform { points } => {
+                points.push(pointer);
+                self.selection = Selection::from_outlines(vec![points.clone()]);
             }
             Drag::Stroke { points } => {
                 let step = STROKE_STEP * self.canvas_per_point();
@@ -363,7 +417,7 @@ impl Editor {
     fn add_stroke_points(&mut self, positions: &[Pos2]) {
         let passed: Vec<Point> = positions.iter().map(|p| self.to_canvas(*p)).collect();
         let step = STROKE_STEP * self.canvas_per_point();
-        if let Some(Drag::Stroke { points }) = &mut self.drag {
+        if let Some(Drag::Stroke { points } | Drag::Freeform { points }) = &mut self.drag {
             for point in passed {
                 if points
                     .last()
@@ -376,31 +430,45 @@ impl Editor {
     }
 
     fn extend_stroke(&mut self, points: &[Point]) {
-        let (Some(id), Some(stroke)) = (self.selected, self.stroke_on_layer(points)) else {
+        let (Some(id), Some(mark)) = (self.selected, self.mark_on_layer(points)) else {
             return;
         };
-        let paints_mask = self.paints_mask;
-        self.edit_continuously(id, "stroke", |layer| match (&mut layer.mask, paints_mask) {
-            (Some(mask), true) => {
-                if let Some(last) = mask.strokes.last_mut() {
+        self.edit_continuously(id, "stroke", |layer| match mark {
+            Mark::Mask(stroke) => {
+                let strokes = layer.mask.as_mut().map(|mask| &mut mask.strokes);
+                if let Some(last) = strokes.and_then(|strokes| strokes.last_mut()) {
                     *last = stroke;
                 }
             }
-            _ => {
+            Mark::Retouch(retouch) => {
                 if let Some(last) = layer.retouches.last_mut() {
-                    *last = Retouch::Stroke(stroke);
+                    *last = retouch;
                 }
             }
         });
+    }
+
+    fn select_similar(&self, start: Point) {
+        if Area::whole(self.document().canvas()).contains(start) {
+            self.worker.select(WandRequest {
+                document: self.document().clone(),
+                start,
+                tolerance: self.settings.tolerance,
+                everywhere: self.settings.wand_everywhere,
+            });
+        }
     }
 
     fn end_drag(&mut self) {
         match self.drag.take() {
             Some(Drag::Select { .. }) => {
                 let canvas = self.document().canvas();
-                self.selection = self
-                    .selection
-                    .and_then(|(area, shape)| Some((area.snapped(canvas)?, shape)));
+                self.selection = self.selection.take().and_then(|selection| {
+                    Some(Selection {
+                        area: selection.area.snapped(canvas)?,
+                        ..selection
+                    })
+                });
             }
             Some(Drag::CropCorner { .. } | Drag::CropMove { .. }) => {
                 let canvas = self.document().canvas();
@@ -548,9 +616,9 @@ impl Editor {
             Tool::Hand => CursorIcon::Grab,
             Tool::Text => CursorIcon::Text,
             // The brush outline is the cursor.
-            Tool::Brush | Tool::Eraser => CursorIcon::None,
-            Tool::Select | Tool::Crop | Tool::Shape | Tool::Picker => CursorIcon::Crosshair,
-            Tool::Move => {
+            tool if tool.is_brush() => CursorIcon::None,
+            _ if self.tool != Tool::Move => CursorIcon::Crosshair,
+            _ => {
                 let handle = self.selected_layer().and_then(|layer| {
                     let size = self.content_size(layer)?;
                     self.handle_at(layer.transform, size, pointer)
@@ -586,13 +654,16 @@ impl Editor {
         if self.tool == Tool::Move {
             self.paint_handles(&painter);
         }
-        if let Some((area, shape)) = self.selection {
-            self.paint_selection(&painter, area, shape);
+        if let Some(selection) = &self.selection {
+            self.paint_selection(&painter, selection);
         }
         if let Some(area) = self.crop {
             self.paint_crop(&painter, area);
         }
-        if matches!(self.tool, Tool::Brush | Tool::Eraser)
+        if self.tool == Tool::Clone {
+            self.paint_clone_source(&painter, response.hover_pos());
+        }
+        if self.tool.is_brush()
             && let Some(position) = response.hover_pos()
         {
             let radius = self.settings.brush_diameter / 2.0 / self.canvas_per_point();
@@ -644,35 +715,35 @@ impl Editor {
         Rect::from_min_max(self.to_screen(area.min), self.to_screen(area.max))
     }
 
-    fn paint_selection(&self, painter: &egui::Painter, area: Area, shape: RegionShape) {
-        let rect = self.screen_rect(area);
-        let mut outline: Vec<Pos2> = match shape {
-            RegionShape::Rectangle => vec![
-                rect.left_top(),
-                rect.right_top(),
-                rect.right_bottom(),
-                rect.left_bottom(),
-            ],
-            RegionShape::Ellipse => (0..64)
-                .map(|step| {
-                    let angle = step as f32 / 64.0 * std::f32::consts::TAU;
-                    rect.center()
-                        + egui::vec2(
-                            angle.cos() * rect.width() / 2.0,
-                            angle.sin() * rect.height() / 2.0,
-                        )
-                })
-                .collect(),
+    fn paint_selection(&self, painter: &egui::Painter, selection: &Selection) {
+        for outline in selection.outlines() {
+            let mut line: Vec<Pos2> = outline.iter().map(|p| self.to_screen(*p)).collect();
+            // Details smaller than a screen pixel would only cost time.
+            line.dedup_by(|a, b| a.distance(*b) < 1.0);
+            line.extend(line.first().copied());
+            // Black under white dashes is visible on any image.
+            painter.add(egui::Shape::line(line.clone(), (1.0, Color32::BLACK)));
+            painter.extend(egui::Shape::dashed_line(
+                &line,
+                (1.0, Color32::WHITE),
+                5.0,
+                5.0,
+            ));
+        }
+    }
+
+    fn paint_clone_source(&self, painter: &egui::Painter, pointer: Option<Pos2>) {
+        let place = match (self.clone_source, pointer) {
+            (Some(CloneSource::Place(place)), _) => self.to_screen(place),
+            (Some(CloneSource::Offset(offset)), Some(pointer)) => {
+                pointer + egui::vec2(offset.x, offset.y) / self.canvas_per_point()
+            }
+            _ => return,
         };
-        outline.extend(outline.first().copied());
-        // Black under white dashes is visible on any image.
-        painter.add(egui::Shape::line(outline.clone(), (1.0, Color32::BLACK)));
-        painter.extend(egui::Shape::dashed_line(
-            &outline,
-            (1.0, Color32::WHITE),
-            5.0,
-            5.0,
-        ));
+        for (width, color) in [(3.0, Color32::BLACK), (1.0, Color32::WHITE)] {
+            painter.hline(place.x - 7.0..=place.x + 7.0, place.y, (width, color));
+            painter.vline(place.x, place.y - 7.0..=place.y + 7.0, (width, color));
+        }
     }
 
     fn paint_crop(&self, painter: &egui::Painter, area: Area) {

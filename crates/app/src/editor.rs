@@ -5,15 +5,15 @@ mod dialog;
 mod geometry;
 mod keys;
 mod panels;
+mod selection;
+mod tones;
 mod tool;
 mod worker;
 
 use std::{collections::HashMap, io, path::PathBuf, sync::Arc};
 
 use codec::Metadata;
-use document::{
-    Document, EditKey, History, Layer, LayerContent, LayerId, Mask, Point, RegionShape, Retouch,
-};
+use document::{Document, EditKey, History, Layer, LayerContent, LayerId, Mask, Point, Retouch};
 use pixels::{PixelBuffer, Rgba8, Size};
 use render::Renderer;
 
@@ -21,6 +21,8 @@ use crate::view::View;
 use canvas::Drag;
 use dialog::EditorDialog;
 use geometry::Area;
+use selection::Selection;
+use tones::Channel;
 use tool::{Tool, ToolSettings};
 use worker::{Preview, PreviewWorker};
 
@@ -46,6 +48,12 @@ pub enum EditorAction {
     Copy(Box<Document>),
     /// Replaces the layers with the composed picture of a document that has only them.
     Merge(Box<Document>, Vec<LayerId>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CloneSource {
+    Place(Point),
+    Offset(Point),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +90,13 @@ pub struct Editor {
     canvas_rect: egui::Rect,
     pixels_per_point: f32,
     selected: Option<LayerId>,
-    selection: Option<(Area, RegionShape)>,
+    selection: Option<Selection>,
+    /// Where the clone tool copies from: a place on the canvas until the first stroke, which
+    /// fixes the distance.
+    clone_source: Option<CloneSource>,
+    curve_channel: Channel,
+    /// The curve point being dragged.
+    curve_point: Option<usize>,
     tool: Tool,
     settings: ToolSettings,
     export: ExportSettings,
@@ -123,6 +137,9 @@ impl Editor {
             canvas_rect: egui::Rect::NOTHING,
             pixels_per_point: 1.0,
             selection: None,
+            clone_source: None,
+            curve_channel: Channel::default(),
+            curve_point: None,
             tool: Tool::Move,
             settings: ToolSettings::default(),
             export: ExportSettings::default(),
@@ -164,7 +181,11 @@ impl Editor {
         match event {
             WorkerEvent::Preview(preview) => {
                 self.content_sizes.clone_from(&preview.content_sizes);
-                self.preview = Some(preview);
+                self.preview = Some(*preview);
+                None
+            }
+            WorkerEvent::Selected(outlines) => {
+                self.selection = Selection::from_outlines(outlines);
                 None
             }
             WorkerEvent::Fonts(fonts) => {
@@ -203,10 +224,11 @@ impl Editor {
         let canvas = self.document().canvas();
         let area = self
             .selection
-            .map_or(Area::whole(canvas), |(area, _)| area)
+            .as_ref()
+            .map_or(Area::whole(canvas), |selection| selection.area)
             .snapped(canvas)?;
         let mut only_layer = self.with_only(&[id]);
-        if let Some((area, shape)) = self.selection {
+        if let Some(Selection { area, shape }) = self.selection.clone() {
             let size = self.content_size(only_layer.layer(id)?)?;
             let layer = only_layer.layer_mut(id)?;
             layer.visible = true;
@@ -339,10 +361,13 @@ impl Editor {
     /// Clears the selected area, or deletes the layer if nothing is selected on it.
     fn delete(&mut self) {
         let Some(id) = self.selected else { return };
-        let region = self.selection.and_then(|(area, shape)| {
-            let layer = self.document().layer(id)?;
-            area.on_layer(layer, self.content_size(layer)?, shape)
-        });
+        let region = self
+            .selection
+            .clone()
+            .and_then(|Selection { area, shape }| {
+                let layer = self.document().layer(id)?;
+                area.on_layer(layer, self.content_size(layer)?, shape)
+            });
         match region {
             Some(region) => self.edit(|document| {
                 if let Some(layer) = document.layer_mut(id) {
@@ -423,9 +448,24 @@ impl Editor {
         self.set_tool(Tool::Move);
     }
 
+    fn invert_selection(&mut self) {
+        let canvas = self.document().canvas();
+        self.selection = match &self.selection {
+            Some(selection) => selection.inverted(canvas),
+            None => Some(Selection {
+                area: Area::whole(canvas),
+                shape: document::RegionShape::Rectangle,
+            }),
+        };
+    }
+
     fn crop_to_selection(&mut self) {
         let canvas = self.document().canvas();
-        if let Some(area) = self.selection.and_then(|(area, _)| area.snapped(canvas)) {
+        if let Some(area) = self
+            .selection
+            .as_ref()
+            .and_then(|selection| selection.area.snapped(canvas))
+        {
             self.edit(|document| document.crop(area.min, area.size()));
             self.selection = None;
         }

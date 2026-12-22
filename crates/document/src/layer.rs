@@ -3,7 +3,7 @@ use std::sync::Arc;
 use pixels::{PixelBuffer, Rgba8, Size};
 use serde::{Deserialize, Serialize};
 
-use crate::{Adjustments, Filters, Mask, Retouch, Transform};
+use crate::{Adjustments, Curves, Filters, Levels, Mask, Retouch, Transform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -123,6 +123,8 @@ pub struct Layer {
     pub content: LayerContent,
     pub retouches: Vec<Retouch>,
     pub adjustments: Adjustments,
+    pub levels: Levels,
+    pub curves: Curves,
     pub filters: Filters,
     pub mask: Option<Mask>,
 }

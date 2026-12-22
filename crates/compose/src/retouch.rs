@@ -4,11 +4,14 @@ use document::{Mask, Point, Region, RegionShape, Retouch, Stroke, StrokeMode};
 use pixels::{PixelBuffer, Size};
 use rayon::prelude::*;
 
+use crate::{outline, repair};
+
 pub(crate) fn apply(image: &mut PixelBuffer, retouch: &Retouch) {
     match retouch {
         Retouch::Stroke(stroke) => apply_stroke(image, stroke),
         Retouch::Clear(region) => apply_region(image, region, |coverage| 1.0 - coverage),
         Retouch::Keep(region) => apply_region(image, region, |coverage| coverage),
+        Retouch::Copy(copy) => repair::apply(image, copy),
     }
 }
 
@@ -82,7 +85,7 @@ fn apply_stroke(image: &mut PixelBuffer, stroke: &Stroke) {
 /// Calls `change` with how much of each touched pixel the stroke covers, from 0 to 1.
 ///
 /// Every pixel is changed at most once, so overlapping parts of a stroke don't add up.
-fn cover<T: Send>(
+pub(crate) fn cover<T: Send>(
     stroke: &Stroke,
     size: Size,
     pixels: &mut [T],
@@ -154,8 +157,17 @@ pub(crate) fn squared_distance(point: Point, from: Point, to: Point) -> f32 {
 }
 
 fn apply_region(image: &mut PixelBuffer, region: &Region, visibility: impl Fn(f32) -> f32 + Sync) {
-    let coverage = RegionCoverage::new(region);
     let width = image.size().width as usize;
+    if let RegionShape::Outlines(outlines) = &region.shape {
+        let coverage = outline::coverage(&placed(outlines, region.corners), image.size());
+        image
+            .pixels_mut()
+            .par_iter_mut()
+            .zip(coverage)
+            .for_each(|(pixel, covered)| pixel[3] = scale_alpha(pixel[3], visibility(covered)));
+        return;
+    }
+    let coverage = RegionCoverage::new(region);
     image
         .pixels_mut()
         .par_chunks_mut(width)
@@ -168,8 +180,23 @@ fn apply_region(image: &mut PixelBuffer, region: &Region, visibility: impl Fn(f3
         });
 }
 
+/// Outlines in the coordinates of the region's corners.
+fn placed(outlines: &[Vec<Point>], corners: [Point; 4]) -> Vec<Vec<Point>> {
+    let [origin, right, _, bottom] = corners;
+    let place = |point: &Point| {
+        Point::new(
+            origin.x + point.x * (right.x - origin.x) + point.y * (bottom.x - origin.x),
+            origin.y + point.x * (right.y - origin.y) + point.y * (bottom.y - origin.y),
+        )
+    };
+    outlines
+        .iter()
+        .map(|outline| outline.iter().map(place).collect())
+        .collect()
+}
+
 struct RegionCoverage {
-    shape: RegionShape,
+    is_ellipse: bool,
     origin: Point,
     /// Turn an offset from the origin into positions from 0 to 1 along both sides.
     along_width: Point,
@@ -190,7 +217,7 @@ impl RegionCoverage {
             0.0
         };
         Self {
-            shape: region.shape,
+            is_ellipse: region.shape == RegionShape::Ellipse,
             origin,
             along_width: Point::new(vy * inverse, -vx * inverse),
             along_height: Point::new(-uy * inverse, ux * inverse),
@@ -206,18 +233,17 @@ impl RegionCoverage {
         let (dx, dy) = (point.x - self.origin.x, point.y - self.origin.y);
         let u = dx * self.along_width.x + dy * self.along_width.y;
         let v = dx * self.along_height.x + dy * self.along_height.y;
-        let inside = match self.shape {
-            RegionShape::Rectangle => {
-                let horizontal = u.min(1.0 - u) * self.width;
-                let vertical = v.min(1.0 - v) * self.height;
-                horizontal.min(vertical)
-            }
-            RegionShape::Ellipse => ellipse_depth(
+        let inside = if self.is_ellipse {
+            ellipse_depth(
                 (u - 0.5) * self.width,
                 (v - 0.5) * self.height,
                 self.width / 2.0,
                 self.height / 2.0,
-            ),
+            )
+        } else {
+            let horizontal = u.min(1.0 - u) * self.width;
+            let vertical = v.min(1.0 - v) * self.height;
+            horizontal.min(vertical)
         };
         (inside + 0.5).clamp(0.0, 1.0)
     }

@@ -7,8 +7,8 @@ use pixels::{PixelBuffer, Size};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Adjustments, BlendMode, Document, DocumentError, Filters, Layer, LayerContent, LayerId, Mask,
-    Retouch, ShapeContent, TextContent, Transform, layer::size,
+    Adjustments, BlendMode, Curves, Document, DocumentError, Filters, Layer, LayerContent, LayerId,
+    Levels, Mask, Retouch, ShapeContent, TextContent, Transform, layer::size,
 };
 
 pub const PROJECT_EXTENSION: &str = "vibe";
@@ -41,6 +41,10 @@ struct StoredLayer {
     retouches: Vec<Retouch>,
     #[serde(default)]
     adjustments: Adjustments,
+    #[serde(default)]
+    levels: Levels,
+    #[serde(default)]
+    curves: Curves,
     #[serde(default)]
     filters: Filters,
     #[serde(default)]
@@ -91,6 +95,8 @@ pub fn write_project(document: &Document) -> Result<Vec<u8>, DocumentError> {
             },
             retouches: layer.retouches.clone(),
             adjustments: layer.adjustments,
+            levels: layer.levels,
+            curves: layer.curves.clone(),
             filters: layer.filters,
             mask: layer.mask.clone(),
         })
@@ -176,6 +182,8 @@ fn restore_layer(
         content,
         retouches: stored.retouches,
         adjustments: stored.adjustments,
+        levels: stored.levels,
+        curves: stored.curves,
         filters: stored.filters,
         mask: stored.mask,
     })

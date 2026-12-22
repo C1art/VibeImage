@@ -1,6 +1,8 @@
 use std::{collections::HashMap, fmt, sync::Arc};
 
-use document::{Adjustments, Document, Filters, Layer, LayerContent, LayerId, Mask, Retouch};
+use document::{
+    Adjustments, Curves, Document, Filters, Layer, LayerContent, LayerId, Levels, Mask, Retouch,
+};
 use pixels::{BufferError, PixelBuffer, Rgba8, Size};
 use rayon::prelude::*;
 
@@ -40,6 +42,8 @@ struct CachedLayer {
 
 struct Finished {
     adjustments: Adjustments,
+    levels: Levels,
+    curves: Curves,
     filters: Filters,
     mask: Option<Mask>,
     raster: Raster,
@@ -180,12 +184,15 @@ impl Composer {
         };
         let is_current = cached.finished.as_ref().is_some_and(|finished| {
             finished.adjustments == layer.adjustments
+                && finished.levels == layer.levels
+                && finished.curves == layer.curves
                 && finished.filters == layer.filters
                 && finished.mask == layer.mask
         });
         if !is_current {
             let mut pixels = PixelBuffer::clone(&cached.retouched);
             adjust::apply(&mut pixels, &layer.adjustments);
+            adjust::apply_tones(&mut pixels, &layer.levels, &layer.curves);
             if layer.filters.grayscale {
                 adjust::grayscale(&mut pixels);
             }
@@ -203,6 +210,8 @@ impl Composer {
             }
             cached.finished = Some(Finished {
                 adjustments: layer.adjustments,
+                levels: layer.levels,
+                curves: layer.curves.clone(),
                 filters: layer.filters,
                 mask: layer.mask.clone(),
                 raster: Raster::new(pixels),

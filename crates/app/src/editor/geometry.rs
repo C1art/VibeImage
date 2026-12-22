@@ -60,6 +60,10 @@ impl Area {
         Size::new(self.width().round() as u32, self.height().round() as u32)
     }
 
+    pub fn contains(&self, point: Point) -> bool {
+        (self.min.x..self.max.x).contains(&point.x) && (self.min.y..self.max.y).contains(&point.y)
+    }
+
     pub fn corners(&self) -> [Point; 4] {
         [
             self.min,

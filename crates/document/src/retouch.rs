@@ -25,15 +25,18 @@ pub struct Stroke {
     pub color: Rgba8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RegionShape {
     Rectangle,
     Ellipse,
+    /// Closed outlines, from 0 to 1 across the region. Where they overlap, an even number of
+    /// them leaves a hole.
+    Outlines(Arc<Vec<Vec<Point>>>),
 }
 
 /// An area on the canvas, seen from a layer: `corners` are in content pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Region {
     pub shape: RegionShape,
     /// Clockwise from the top left as seen on the canvas.
@@ -49,6 +52,23 @@ pub enum Retouch {
     Clear(Region),
     /// Makes everything but an area transparent.
     Keep(Region),
+    Copy(Arc<CopyStroke>),
+}
+
+/// A stroke that paints with other parts of the same layer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CopyStroke {
+    pub stroke: Stroke,
+    pub source: CopySource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopySource {
+    /// Copies from this far away, in content pixels.
+    Offset(Point),
+    /// Finds a matching place nearby and blends it in with its new surroundings.
+    Matching,
 }
 
 /// Hides parts of a layer. Strokes that paint reveal, strokes that erase hide.

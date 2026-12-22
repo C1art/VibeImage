@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use pixels::{PixelBuffer, Size};
 
-use crate::{Adjustments, BlendMode, Filters, Layer, LayerContent, LayerId, Point, Transform};
+use crate::{
+    Adjustments, BlendMode, Curves, Filters, Layer, LayerContent, LayerId, Levels, Point, Transform,
+};
 
 /// A canvas with layers on it. Cheap to clone, because pixels are shared.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +83,8 @@ impl Document {
             content,
             retouches: Vec::new(),
             adjustments: Adjustments::default(),
+            levels: Levels::default(),
+            curves: Curves::default(),
             filters: Filters::default(),
             mask: None,
         });

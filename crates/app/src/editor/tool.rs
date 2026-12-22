@@ -1,5 +1,5 @@
 use codec::Format;
-use document::{RegionShape, ShapeKind};
+use document::ShapeKind;
 use egui_phosphor::regular as icon;
 use pixels::Rgba8;
 
@@ -10,6 +10,8 @@ pub enum Tool {
     Crop,
     Brush,
     Eraser,
+    Clone,
+    Heal,
     Text,
     Shape,
     Picker,
@@ -17,12 +19,19 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Self; 9] = [
+    /// Whether it works like a brush, with a size and hardness.
+    pub const fn is_brush(self) -> bool {
+        matches!(self, Self::Brush | Self::Eraser | Self::Clone | Self::Heal)
+    }
+
+    pub const ALL: [Self; 11] = [
         Self::Move,
         Self::Select,
         Self::Crop,
         Self::Brush,
         Self::Eraser,
+        Self::Clone,
+        Self::Heal,
         Self::Text,
         Self::Shape,
         Self::Picker,
@@ -36,6 +45,8 @@ impl Tool {
             Self::Crop => icon::CROP,
             Self::Brush => icon::PAINT_BRUSH,
             Self::Eraser => icon::ERASER,
+            Self::Clone => icon::STAMP,
+            Self::Heal => icon::BANDAIDS,
             Self::Text => icon::TEXT_T,
             Self::Shape => icon::SHAPES,
             Self::Picker => icon::EYEDROPPER,
@@ -50,6 +61,8 @@ impl Tool {
             Self::Crop => "Crop",
             Self::Brush => "Brush",
             Self::Eraser => "Eraser",
+            Self::Clone => "Clone other parts of the layer",
+            Self::Heal => "Heal spots and scratches",
             Self::Text => "Text",
             Self::Shape => "Shape",
             Self::Picker => "Pick a color",
@@ -64,12 +77,23 @@ impl Tool {
             Self::Crop => egui::Key::C,
             Self::Brush => egui::Key::B,
             Self::Eraser => egui::Key::E,
+            Self::Clone => egui::Key::S,
+            Self::Heal => egui::Key::J,
             Self::Text => egui::Key::T,
             Self::Shape => egui::Key::U,
             Self::Picker => egui::Key::I,
             Self::Hand => egui::Key::H,
         }
     }
+}
+
+/// Ways to select an area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Selector {
+    Rectangle,
+    Ellipse,
+    Freeform,
+    Wand,
 }
 
 /// Width to height; `None` lets both change freely.
@@ -90,7 +114,10 @@ pub struct ToolSettings {
     pub brush_diameter: f32,
     pub brush_hardness: f32,
     pub brush_opacity: f32,
-    pub region: RegionShape,
+    pub selector: Selector,
+    /// How far colors may differ for the magic wand, from 0 to 1.
+    pub tolerance: f32,
+    pub wand_everywhere: bool,
     pub shape: ShapeKind,
     pub shape_filled: bool,
     pub shape_stroke: f32,
@@ -104,7 +131,9 @@ impl Default for ToolSettings {
             brush_diameter: 24.0,
             brush_hardness: 0.8,
             brush_opacity: 1.0,
-            region: RegionShape::Rectangle,
+            selector: Selector::Rectangle,
+            tolerance: 0.12,
+            wand_everywhere: false,
             shape: ShapeKind::Rectangle,
             shape_filled: true,
             shape_stroke: 6.0,

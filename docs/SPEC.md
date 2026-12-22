@@ -37,11 +37,13 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Reorder, rename, duplicate, hide, delete and merge layers; opacity and blend modes
 - [x] Move, scale, rotate and flip layers, snapping to the canvas
 - [x] Crop with fixed proportions and straightening; resize the image or the canvas
+- [x] Levels and curves, with a histogram
 - [x] Light and color adjustments, blur, sharpen, black and white, invert
-- [x] Rectangle and ellipse selection: copy, cut, clear, crop
+- [x] Rectangle, ellipse, freeform and magic wand selection: copy, cut, clear, crop, invert
 - [x] Text with installed fonts, size, style, color and alignment
 - [x] Rectangles, ellipses, lines and arrows
 - [x] Brush, eraser and color picker
+- [x] Clone tool, and healing of spots and scratches
 - [x] Layer masks, painted with brush and eraser
 
 ## App and release

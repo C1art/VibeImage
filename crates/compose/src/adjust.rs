@@ -1,4 +1,4 @@
-use document::Adjustments;
+use document::{Adjustments, Curves, Levels, Point};
 use pixels::PixelBuffer;
 use rayon::prelude::*;
 
@@ -63,6 +63,86 @@ pub(crate) fn apply(image: &mut PixelBuffer, adjustments: &Adjustments) {
         });
 }
 
+/// Levels first, then the curve of each channel, then the common one.
+pub(crate) fn apply_tones(image: &mut PixelBuffer, levels: &Levels, curves: &Curves) {
+    if *levels == Levels::default() && *curves == Curves::default() {
+        return;
+    }
+    let range = (levels.white - levels.black).max(1e-3);
+    let exponent = 1.0 / levels.gamma.clamp(0.05, 20.0);
+    let all = Curve::new(&curves.all);
+    let tables = [&curves.red, &curves.green, &curves.blue].map(|points| {
+        let curve = Curve::new(points);
+        let table: [u8; 256] = std::array::from_fn(|value| {
+            let value = ((value as f32 / 255.0 - levels.black) / range).clamp(0.0, 1.0);
+            (all.at(curve.at(value.powf(exponent))) * 255.0 + 0.5) as u8
+        });
+        table
+    });
+    image.pixels_mut().par_iter_mut().for_each(|pixel| {
+        for (channel, table) in pixel.iter_mut().zip(&tables) {
+            *channel = table[usize::from(*channel)];
+        }
+    });
+}
+
+/// Smooth line through a tone curve's points, from 0 to 1 on both axes.
+#[derive(Clone, Debug)]
+pub struct Curve {
+    points: Vec<Point>,
+    slopes: Vec<f32>,
+}
+
+impl Curve {
+    pub fn new(points: &[Point]) -> Self {
+        let mut points: Vec<Point> = points.iter().copied().filter(|p| p.is_finite()).collect();
+        points.sort_by(|a, b| a.x.total_cmp(&b.x));
+        points.dedup_by(|a, b| a.x - b.x < 1e-4);
+        let steepness: Vec<f32> = points
+            .windows(2)
+            .map(|pair| (pair[1].y - pair[0].y) / (pair[1].x - pair[0].x))
+            .collect();
+        // Harmonic means keep the line from swinging beyond its points.
+        let slopes = (0..points.len())
+            .map(|index| {
+                let before = index.checked_sub(1).and_then(|i| steepness.get(i));
+                match (before, steepness.get(index)) {
+                    (Some(&a), Some(&b)) if a * b > 0.0 => 2.0 * a * b / (a + b),
+                    (Some(_), Some(_)) => 0.0,
+                    (Some(&only), None) | (None, Some(&only)) => only,
+                    (None, None) => 0.0,
+                }
+            })
+            .collect();
+        Self { points, slopes }
+    }
+
+    pub fn at(&self, x: f32) -> f32 {
+        let (Some(first), Some(last)) = (self.points.first(), self.points.last()) else {
+            return x;
+        };
+        if self.points.len() < 2 {
+            return x;
+        }
+        if x <= first.x {
+            return first.y.clamp(0.0, 1.0);
+        }
+        if x >= last.x {
+            return last.y.clamp(0.0, 1.0);
+        }
+        let end = self.points.partition_point(|point| point.x <= x);
+        let (a, b) = (self.points[end - 1], self.points[end]);
+        let width = b.x - a.x;
+        let t = (x - a.x) / width;
+        let (t2, t3) = (t * t, t * t * t);
+        let y = (2.0 * t3 - 3.0 * t2 + 1.0) * a.y
+            + (t3 - 2.0 * t2 + t) * width * self.slopes[end - 1]
+            + (3.0 * t2 - 2.0 * t3) * b.y
+            + (t3 - t2) * width * self.slopes[end];
+        y.clamp(0.0, 1.0)
+    }
+}
+
 pub(crate) fn grayscale(image: &mut PixelBuffer) {
     image.pixels_mut().par_iter_mut().for_each(|pixel| {
         let light = luminance([pixel[0], pixel[1], pixel[2]].map(f32::from));
@@ -121,6 +201,33 @@ mod tests {
                 assert!(before.abs_diff(after) <= 1, "{color:?} became {result:?}");
             }
         }
+    }
+
+    #[test]
+    fn curves_pass_through_their_points_without_overshooting() {
+        let points = [(0.0, 0.0), (0.3, 0.6), (0.5, 0.6), (1.0, 1.0)].map(|(x, y)| Point { x, y });
+        let curve = Curve::new(&points);
+        for point in points {
+            assert!((curve.at(point.x) - point.y).abs() < 1e-5);
+        }
+        let mut last = 0.0;
+        for step in 0..=1000 {
+            let y = curve.at(step as f32 / 1000.0);
+            assert!(y >= last - 1e-5, "falls at {step}");
+            last = y;
+        }
+    }
+
+    #[test]
+    fn levels_stretch_the_chosen_range() {
+        let levels = Levels {
+            black: 0.2,
+            white: 0.6,
+            gamma: 1.0,
+        };
+        let mut image = PixelBuffer::filled(Size::new(1, 1), Rgba8([51, 101, 153, 9])).unwrap();
+        apply_tones(&mut image, &levels, &Curves::default());
+        assert_eq!(image.pixels()[0], [0, 125, 255, 9]);
     }
 
     #[test]
