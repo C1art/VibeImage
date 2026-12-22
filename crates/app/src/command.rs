@@ -7,6 +7,10 @@ use winit::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Open,
+    /// Opens an entry of the recent files list.
+    OpenRecent(usize),
+    ClearRecent,
+    ShowSettings,
     SaveOrientation,
     CopyImage,
     CopyPath,
@@ -43,6 +47,7 @@ impl Command {
                 Key::Character("-") => Some(Self::ZoomOut),
                 Key::Character("0") => Some(Self::Fit),
                 Key::Character("1") => Some(Self::ActualSize),
+                Key::Character(",") => Some(Self::ShowSettings),
                 Key::Character("o") => Some(Self::Open),
                 Key::Character("s") => Some(Self::SaveOrientation),
                 Key::Character("c") => Some(Self::CopyImage),

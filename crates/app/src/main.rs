@@ -19,7 +19,10 @@ use app::App;
 
 fn main() -> ExitCode {
     let started = Instant::now();
-    let path = env::args_os().nth(1).map(PathBuf::from);
+    let path = env::args_os()
+        .nth(1)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
     match run(started, path) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

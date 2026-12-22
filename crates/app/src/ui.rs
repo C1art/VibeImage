@@ -5,6 +5,7 @@ use std::{path::Path, sync::Arc};
 use codec::{Format, MetadataEntry};
 use egui::{Align, Color32, Context, FontData, FontDefinitions, FontFamily, Layout, RichText, Ui};
 use egui_phosphor::regular as icon;
+use library::RecentFiles;
 use pixels::Size;
 use winit::{event::WindowEvent, window::Window};
 
@@ -40,6 +41,7 @@ pub struct Status<'a> {
     pub image: Option<ImageStatus<'a>>,
     pub message: Option<&'a str>,
     pub notice: Option<&'a str>,
+    pub recent: &'a RecentFiles,
     pub show_info: bool,
     pub show_bar: bool,
 }
@@ -87,6 +89,14 @@ impl Interface {
         event: &WindowEvent,
     ) -> egui_winit::EventResponse {
         self.input.on_window_event(window, event)
+    }
+
+    pub fn set_dark(&self, dark: bool) {
+        self.context.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
     }
 
     pub fn wants_pointer(&self) -> bool {
@@ -187,6 +197,10 @@ fn show(ui: &mut Ui, status: &Status<'_>, commands: &mut Vec<Command>) {
                     button(commands, ui, icon::FOLDER_OPEN, open, false, Command::Open);
                     if let Some(image) = &status.image {
                         show_bar(ui, image, status.show_info, commands);
+                    } else {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            show_settings_button(ui, commands);
+                        });
                     }
                 });
             });
@@ -205,10 +219,40 @@ fn show(ui: &mut Ui, status: &Status<'_>, commands: &mut Vec<Command>) {
     if let Some(message) = status.message {
         egui::Area::new(egui::Id::unique("message"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, -BAR_HEIGHT / 2.0])
-            .interactable(false)
             .show(ui.ctx(), |ui| {
-                ui.label(RichText::new(message).size(17.0).color(Color32::GRAY));
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new(message).size(17.0).color(Color32::GRAY));
+                    if status.image.is_none() {
+                        show_recent(ui, status.recent, commands);
+                    }
+                });
             });
+    }
+}
+
+fn show_recent(ui: &mut Ui, recent: &RecentFiles, commands: &mut Vec<Command>) {
+    if recent.is_empty() {
+        return;
+    }
+    ui.add_space(20.0);
+    for (index, path) in recent.iter().enumerate() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let button = egui::Button::new(name)
+            .truncate()
+            .frame_when_inactive(false)
+            .min_size([320.0, 26.0].into());
+        if ui
+            .add(button)
+            .on_hover_text(path.to_string_lossy())
+            .clicked()
+        {
+            commands.push(Command::OpenRecent(index));
+        }
+    }
+    ui.add_space(8.0);
+    let clear = egui::Button::new(RichText::new("Clear list").weak()).frame_when_inactive(false);
+    if ui.add(clear).clicked() {
+        commands.push(Command::ClearRecent);
     }
 }
 
@@ -283,6 +327,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
     }
 
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        show_settings_button(ui, commands);
         button(
             commands,
             ui,
@@ -348,6 +393,17 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
             },
         );
     });
+}
+
+fn show_settings_button(ui: &mut Ui, commands: &mut Vec<Command>) {
+    button(
+        commands,
+        ui,
+        icon::GEAR_SIX,
+        "Settings (Ctrl+,)",
+        false,
+        Command::ShowSettings,
+    );
 }
 
 fn show_menu(ui: &mut Ui, commands: &mut Vec<Command>) {

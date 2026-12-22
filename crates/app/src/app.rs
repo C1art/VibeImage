@@ -9,6 +9,7 @@ use std::{
 };
 
 use codec::MetadataEntry;
+use library::{Library, ThemeChoice, WheelAction};
 use pixels::Rgba8;
 use render::{Checkerboard, ImageView, Sampling};
 use winit::{
@@ -22,6 +23,7 @@ use winit::{
 
 use crate::{
     command::Command,
+    files,
     folder::Folder,
     gpu::{Gpu, GpuError, WindowSurface},
     loader::{AppEvent, LoadedImage, Loader},
@@ -74,6 +76,7 @@ pub struct App {
     /// Short-lived feedback, and when it disappears.
     notice: Option<(String, Instant)>,
     dialog: Option<Dialog>,
+    library: Library,
     show_info: bool,
     pointer: Pointer,
     modifiers: ModifiersState,
@@ -91,6 +94,7 @@ impl App {
         if let Some(path) = &path {
             loader.load(path);
         }
+        loader.run_file_job(|| Some(files::load_library()));
         Ok(Self {
             started,
             benchmark: env::var_os(BENCHMARK_VARIABLE).is_some(),
@@ -106,6 +110,7 @@ impl App {
             folder: Folder::default(),
             notice: None,
             dialog: None,
+            library: Library::default(),
             show_info: false,
             pointer: Pointer::default(),
             modifiers: ModifiersState::empty(),
@@ -140,6 +145,12 @@ impl App {
             path,
         });
         self.update_title();
+        if is_file
+            && !self.benchmark
+            && let Some(shown) = &self.shown
+        {
+            self.remember(&shown.path);
+        }
         if let Some(replaced) = replaced.filter(|replaced| replaced.is_file)
             && !self.is_shown(&replaced.path)
         {
@@ -159,6 +170,30 @@ impl App {
         match self.shown.as_ref().and_then(|shown| shown.path.file_name()) {
             Some(name) => window.set_title(&format!("{} - VibeImage", name.to_string_lossy())),
             None => window.set_title("VibeImage"),
+        }
+    }
+
+    fn is_dark(&self) -> bool {
+        match self.library.settings.theme {
+            ThemeChoice::Dark => true,
+            ThemeChoice::Light => false,
+            ThemeChoice::System => {
+                self.window.as_ref().and_then(|window| window.theme()) != Some(Theme::Light)
+            }
+        }
+    }
+
+    fn apply_theme(&self) {
+        let theme = match self.library.settings.theme {
+            ThemeChoice::System => None,
+            ThemeChoice::Light => Some(Theme::Light),
+            ThemeChoice::Dark => Some(Theme::Dark),
+        };
+        if let Some(window) = &self.window {
+            window.set_theme(theme);
+        }
+        if let Some(interface) = &self.interface {
+            interface.set_dark(self.is_dark());
         }
     }
 
@@ -271,6 +306,7 @@ impl App {
             shown.image.gpu = frame;
         }
         let commands = self.update_interface(&gpu, &window);
+        let dark = self.is_dark();
 
         let Some(surface) = &mut self.surface else {
             return;
@@ -278,7 +314,7 @@ impl App {
         let Some(frame) = surface.next_frame(&gpu) else {
             return;
         };
-        let dark = window.theme() != Some(Theme::Light);
+
         let size = surface.size();
         let pixel_size = [size[0] as u32, size[1] as u32];
         if let Some(shown) = &self.shown {
@@ -335,6 +371,7 @@ impl App {
             return;
         }
         self.interface = Some(Interface::new(gpu, window));
+        self.apply_theme();
         window.request_redraw();
     }
 
@@ -364,6 +401,7 @@ impl App {
             image,
             message: self.message.as_deref(),
             notice: self.notice.as_ref().map(|(text, _)| text.as_str()),
+            recent: &self.library.recent,
             show_info: self.show_info,
             show_bar,
         };
@@ -425,7 +463,13 @@ impl App {
             MouseScrollDelta::LineDelta(_, y) => y,
             MouseScrollDelta::PixelDelta(delta) => delta.y as f32 / 60.0,
         };
-        if let Some(shown) = &mut self.shown {
+        let browses =
+            (self.library.settings.wheel == WheelAction::Browse) != self.modifiers.control_key();
+        if browses {
+            if steps != 0.0 {
+                self.browse(if steps > 0.0 { -1 } else { 1 });
+            }
+        } else if let Some(shown) = &mut self.shown {
             shown
                 .view
                 .zoom_by(ZOOM_STEP.powf(steps), self.pointer.position);
@@ -542,6 +586,7 @@ impl ApplicationHandler<AppEvent> for App {
                 self.request_redraw();
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::ThemeChanged(_) => self.apply_theme(),
             WindowEvent::DroppedFile(path) => self.open(path),
             WindowEvent::KeyboardInput { event, .. }
                 if event.state.is_pressed() && !interface_has_keyboard && self.dialog.is_none() =>

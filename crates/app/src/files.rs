@@ -9,6 +9,7 @@ use std::{
 
 use arboard::{Clipboard, ImageData};
 use codec::{LossPolicy, ReorientOutcome, Reorientation};
+use library::{Library, LibraryError};
 use pixels::{PixelBuffer, Size};
 
 use crate::{loader::LoadedImage, platform};
@@ -29,8 +30,30 @@ pub enum FileResult {
     },
     Pasted(PixelBuffer),
     PasteReady(Box<LoadedImage>),
+    LibraryChanged(Library),
     /// Something worth telling the user.
     Notice(String),
+}
+
+pub fn load_library() -> FileResult {
+    // A damaged or missing library shouldn't bother anyone who just wants to see an image.
+    let library = library::data_folder().and_then(|folder| Library::load(&folder));
+    FileResult::LibraryChanged(library.unwrap_or_default())
+}
+
+/// Changes the stored library, keeping what other windows have saved in the meantime.
+pub fn update_library(change: impl FnOnce(&mut Library)) -> FileResult {
+    let update = || -> Result<Library, LibraryError> {
+        let folder = library::data_folder()?;
+        let mut library = Library::load(&folder).unwrap_or_default();
+        change(&mut library);
+        library.save(&folder)?;
+        Ok(library)
+    };
+    match update() {
+        Ok(library) => FileResult::LibraryChanged(library),
+        Err(error) => FileResult::Notice(format!("Can't save the settings: {error}")),
+    }
 }
 
 pub fn pick() -> Option<FileResult> {

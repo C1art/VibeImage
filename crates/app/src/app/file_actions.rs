@@ -1,8 +1,9 @@
 //! What happens around the file actions: starting them and reacting to their results.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use codec::{Format, LossPolicy, Metadata, Reorientation};
+use library::Library;
 
 use super::{App, Shown, WELCOME};
 use crate::{
@@ -31,6 +32,21 @@ impl App {
             }
             Command::Paste => {
                 self.loader.run_file_job(|| Some(files::paste()));
+                return true;
+            }
+            Command::OpenRecent(index) => {
+                let path = self.library.recent.iter().nth(index).map(Path::to_owned);
+                if let Some(path) = path {
+                    self.open(path);
+                }
+                return true;
+            }
+            Command::ClearRecent => {
+                self.change_library(|library| library.recent.clear());
+                return true;
+            }
+            Command::ShowSettings => {
+                self.dialog = Some(Dialog::Settings(self.library.settings.clone()));
                 return true;
             }
             Command::ConfirmDialog => {
@@ -94,7 +110,22 @@ impl App {
             Some(Dialog::LossyRotation { path, change, .. }) => {
                 self.save_orientation(path, change, LossPolicy::Accept);
             }
+            Some(Dialog::Settings(settings)) => {
+                self.change_library(move |library| library.settings = settings);
+            }
             None => {}
+        }
+    }
+
+    pub(super) fn change_library(&self, change: impl FnOnce(&mut Library) + Send + 'static) {
+        self.loader
+            .run_file_job(move || Some(files::update_library(change)));
+    }
+
+    pub(super) fn remember(&self, path: &Path) {
+        // Relative paths would mean something else the next time the app starts.
+        if let Ok(path) = std::path::absolute(path) {
+            self.change_library(move |library| library.recent.add(&path));
         }
     }
 
@@ -147,6 +178,10 @@ impl App {
                     Some(FileResult::PasteReady(Box::new(image)))
                 });
             }
+            FileResult::LibraryChanged(library) => {
+                self.library = library;
+                self.apply_theme();
+            }
             FileResult::PasteReady(image) => {
                 self.requested = None;
                 self.show(PathBuf::from(PASTED_NAME), *image, false);
@@ -154,7 +189,7 @@ impl App {
         }
     }
 
-    fn on_deleted(&mut self, path: &std::path::Path) {
+    fn on_deleted(&mut self, path: &Path) {
         self.notify("Moved to the Recycle Bin".into());
         let neighbor = self.folder.neighbor(path, 1).map(ToOwned::to_owned);
         self.preloaded.remove(path);
@@ -174,7 +209,7 @@ impl App {
         }
     }
 
-    fn is_current(&self, path: &std::path::Path) -> bool {
+    fn is_current(&self, path: &Path) -> bool {
         self.requested.as_deref() == Some(path)
     }
 }

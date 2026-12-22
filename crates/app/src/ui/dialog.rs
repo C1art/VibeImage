@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use codec::Reorientation;
 use egui::{Context, Key, RichText, Ui};
+use library::{Settings, ThemeChoice, WheelAction};
 
 use crate::command::Command;
 
@@ -17,6 +18,7 @@ pub enum Dialog {
         change: Reorientation,
         losses: Vec<&'static str>,
     },
+    Settings(Settings),
 }
 
 pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Command>) {
@@ -53,11 +55,38 @@ pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Co
                 }
                 buttons(ui, "Save anyway", commands);
             }
+            Dialog::Settings(settings) => {
+                ui.heading("Settings");
+                show_settings(ui, settings);
+                buttons(ui, "Save", commands);
+            }
         }
     });
     if response.should_close() {
         commands.push(Command::CancelDialog);
     }
+}
+
+fn show_settings(ui: &mut Ui, settings: &mut Settings) {
+    egui::Grid::new("settings")
+        .num_columns(2)
+        .spacing([24.0, 12.0])
+        .show(ui, |ui| {
+            ui.label("Theme");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut settings.theme, ThemeChoice::System, "Windows");
+                ui.selectable_value(&mut settings.theme, ThemeChoice::Light, "Light");
+                ui.selectable_value(&mut settings.theme, ThemeChoice::Dark, "Dark");
+            });
+            ui.end_row();
+            ui.label("Mouse wheel")
+                .on_hover_text("Hold Ctrl for the other one");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut settings.wheel, WheelAction::Zoom, "Zoom");
+                ui.selectable_value(&mut settings.wheel, WheelAction::Browse, "Next image");
+            });
+            ui.end_row();
+        });
 }
 
 fn buttons(ui: &mut Ui, confirm: &str, commands: &mut Vec<Command>) {
