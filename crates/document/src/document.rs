@@ -32,6 +32,19 @@ impl Document {
         self.canvas
     }
 
+    /// Equal apart from the layer ids, which are given out anew when a project is opened.
+    pub fn has_same_content(&self, other: &Self) -> bool {
+        self.canvas == other.canvas
+            && self.layers.len() == other.layers.len()
+            && self.layers.iter().zip(&other.layers).all(|(a, b)| {
+                let b = Layer {
+                    id: a.id,
+                    ..b.clone()
+                };
+                *a == b
+            })
+    }
+
     pub fn canvas_center(&self) -> Point {
         Point::new(
             self.canvas.width as f32 / 2.0,

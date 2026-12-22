@@ -19,6 +19,8 @@ enum Zoom {
 pub struct View {
     image: Size,
     viewport: [f32; 2],
+    /// Space to leave on every side when fitting.
+    margin: f32,
     zoom: Zoom,
     /// Image center relative to the viewport center.
     offset: [f32; 2],
@@ -39,11 +41,21 @@ impl View {
         Self {
             image,
             viewport,
+            margin: 0.0,
             zoom: Zoom::Fit,
             offset: [0.0; 2],
             turn: QuarterTurn::None,
             mirrored: false,
         }
+    }
+
+    pub const fn with_margin(mut self, margin: f32) -> Self {
+        self.margin = margin;
+        self
+    }
+
+    pub const fn image(&self) -> Size {
+        self.image
     }
 
     pub fn set_viewport(&mut self, viewport: [f32; 2]) {
@@ -190,8 +202,11 @@ impl View {
 
     fn fit_scale(&self) -> f32 {
         let size = self.oriented_size();
-        (self.viewport[0] / size.width as f32)
-            .min(self.viewport[1] / size.height as f32)
+        let [width, height] = self
+            .viewport
+            .map(|side| (side - 2.0 * self.margin).max(1.0));
+        (width / size.width as f32)
+            .min(height / size.height as f32)
             .clamp(f32::MIN_POSITIVE, 1.0)
     }
 

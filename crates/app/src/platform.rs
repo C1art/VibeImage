@@ -9,15 +9,23 @@ mod system {
     use super::{Path, PathBuf};
 
     pub fn pick_image() -> Option<PathBuf> {
-        let extensions: Vec<&str> = codec::Format::ALL
+        let mut extensions: Vec<&str> = codec::Format::ALL
             .iter()
             .flat_map(|format| format.extensions())
             .copied()
             .collect();
+        extensions.push(document::PROJECT_EXTENSION);
         rfd::FileDialog::new()
             .add_filter("Images", &extensions)
             .add_filter("All files", &["*"])
             .pick_file()
+    }
+
+    pub fn choose_save_path(name: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter(kind, extensions)
+            .set_file_name(name)
+            .save_file()
     }
 
     pub fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
@@ -39,8 +47,15 @@ mod system {
 mod system {
     use super::{Path, PathBuf};
 
+    /// Answers every file dialog, because there are none here.
+    const DIALOG_ANSWER: &str = "VIBEIMAGE_DIALOG_PATH";
+
     pub fn pick_image() -> Option<PathBuf> {
-        None
+        std::env::var_os(DIALOG_ANSWER).map(PathBuf::from)
+    }
+
+    pub fn choose_save_path(name: &str, _: &str, _: &[&str]) -> Option<PathBuf> {
+        pick_image().map(|path| path.with_file_name(name))
     }
 
     pub fn move_to_recycle_bin(_: &Path) -> Result<(), String> {
@@ -52,4 +67,4 @@ mod system {
     }
 }
 
-pub use system::{move_to_recycle_bin, pick_image, show_in_folder};
+pub use system::{choose_save_path, move_to_recycle_bin, pick_image, show_in_folder};

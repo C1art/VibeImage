@@ -10,6 +10,9 @@ pub enum Command {
     /// Opens an entry of the recent files list.
     OpenRecent(usize),
     ClearRecent,
+    /// Opens the current image in the editor.
+    Edit,
+    NewCanvas,
     ShowSettings,
     SaveOrientation,
     CopyImage,
@@ -49,6 +52,7 @@ impl Command {
                 Key::Character("1") => Some(Self::ActualSize),
                 Key::Character(",") => Some(Self::ShowSettings),
                 Key::Character("o") => Some(Self::Open),
+                Key::Character("n") => Some(Self::NewCanvas),
                 Key::Character("s") => Some(Self::SaveOrientation),
                 Key::Character("c") => Some(Self::CopyImage),
                 Key::Character("C") => Some(Self::CopyPath),
@@ -73,6 +77,7 @@ impl Command {
             Key::Character("R") => Self::RotateCounterclockwise,
             Key::Character("h") => Self::FlipHorizontally,
             Key::Character("v") => Self::FlipVertically,
+            Key::Character("e") => Self::Edit,
             Key::Character("f") => Self::ToggleFullscreen,
             Key::Character("i") => Self::ToggleInfo,
             _ => return None,

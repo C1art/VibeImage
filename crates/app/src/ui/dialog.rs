@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use codec::Reorientation;
 use egui::{Context, Key, RichText, Ui};
 use library::{Settings, ThemeChoice, WheelAction};
+use pixels::Size;
 
 use crate::command::Command;
 
@@ -19,6 +20,10 @@ pub enum Dialog {
         losses: Vec<&'static str>,
     },
     Settings(Settings),
+    NewCanvas {
+        size: Size,
+        transparent: bool,
+    },
 }
 
 pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Command>) {
@@ -54,6 +59,18 @@ pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Co
                     ui.label(RichText::new(format!("• {loss}")));
                 }
                 buttons(ui, "Save anyway", commands);
+            }
+            Dialog::NewCanvas { size, transparent } => {
+                ui.heading("New canvas");
+                ui.horizontal(|ui| {
+                    for (label, side) in [("Width", &mut size.width), ("Height", &mut size.height)]
+                    {
+                        ui.label(label);
+                        ui.add(egui::DragValue::new(side).range(1..=16_384).suffix(" px"));
+                    }
+                });
+                ui.checkbox(transparent, "Transparent background");
+                buttons(ui, "Create", commands);
             }
             Dialog::Settings(settings) => {
                 ui.heading("Settings");

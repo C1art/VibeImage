@@ -1,3 +1,4 @@
+mod editing;
 mod file_actions;
 
 use std::{
@@ -23,17 +24,19 @@ use winit::{
 
 use crate::{
     command::Command,
+    editor::{Close, Editor},
     files,
     folder::Folder,
     gpu::{Gpu, GpuError, WindowSurface},
     loader::{AppEvent, LoadedImage, Loader},
     player::Player,
-    ui::{BAR_HEIGHT, Dialog, ImageStatus, Interface, Status},
-    view::{Point, View},
+    ui::{self, BAR_HEIGHT, Dialog, ImageStatus, Interface, Status},
+    view::{Placement, Point, View},
 };
 
 const ZOOM_STEP: f32 = 1.25;
 const NOTICE_DURATION: Duration = Duration::from_secs(3);
+const FRAME_RETRY: Duration = Duration::from_millis(250);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// From here on, single pixels are worth seeing as squares.
 const SHARP_FROM_SCALE: f32 = 2.0;
@@ -76,6 +79,10 @@ pub struct App {
     /// Short-lived feedback, and when it disappears.
     notice: Option<(String, Instant)>,
     dialog: Option<Dialog>,
+    editor: Option<Editor>,
+    /// Set once the user has decided to close the window from within the editor.
+    quitting: bool,
+    proxy: EventLoopProxy<AppEvent>,
     library: Library,
     show_info: bool,
     pointer: Pointer,
@@ -91,9 +98,15 @@ impl App {
         proxy: EventLoopProxy<AppEvent>,
     ) -> io::Result<Self> {
         let loader = Loader::start(&proxy)?;
-        if let Some(path) = &path {
-            loader.load(path);
+        match &path {
+            Some(path) if files::is_project(path) => {
+                let path = path.clone();
+                loader.run_file_job(move || Some(files::open_project(path)));
+            }
+            Some(path) => loader.load(path),
+            None => {}
         }
+        let path = path.filter(|path| !files::is_project(path));
         loader.run_file_job(|| Some(files::load_library()));
         Ok(Self {
             started,
@@ -110,6 +123,9 @@ impl App {
             folder: Folder::default(),
             notice: None,
             dialog: None,
+            editor: None,
+            quitting: false,
+            proxy,
             library: Library::default(),
             show_info: false,
             pointer: Pointer::default(),
@@ -124,6 +140,11 @@ impl App {
     }
 
     fn open(&mut self, path: PathBuf) {
+        if files::is_project(&path) {
+            self.loader
+                .run_file_job(move || Some(files::open_project(path)));
+            return;
+        }
         self.requested = Some(path.clone());
         match self.preloaded.remove(&path) {
             Some(Some(image)) => self.show(path, image, true),
@@ -167,6 +188,10 @@ impl App {
 
     fn update_title(&self) {
         let Some(window) = &self.window else { return };
+        if let Some(editor) = &self.editor {
+            window.set_title(&format!("{} - VibeImage", editor.name));
+            return;
+        }
         match self.shown.as_ref().and_then(|shown| shown.path.file_name()) {
             Some(name) => window.set_title(&format!("{} - VibeImage", name.to_string_lossy())),
             None => window.set_title("VibeImage"),
@@ -306,20 +331,39 @@ impl App {
             shown.image.gpu = frame;
         }
         let commands = self.update_interface(&gpu, &window);
+        if self.quitting {
+            event_loop.exit();
+            return;
+        }
         let dark = self.is_dark();
 
         let Some(surface) = &mut self.surface else {
             return;
         };
         let Some(frame) = surface.next_frame(&gpu) else {
+            if surface.failed() {
+                self.interface_wake = Some(Instant::now() + FRAME_RETRY);
+            }
+            // Clicks count even if their effect can't be shown yet.
+            for command in commands {
+                self.run(command);
+            }
             return;
         };
 
         let size = surface.size();
         let pixel_size = [size[0] as u32, size[1] as u32];
-        if let Some(shown) = &self.shown {
-            let view = image_view(&shown.view, size, window.scale_factor() as f32, dark);
-            gpu.renderer.set_view(&shown.image.gpu, &view);
+        let image = match &self.editor {
+            Some(editor) => editor.canvas_image(),
+            None => self
+                .shown
+                .as_ref()
+                .map(|shown| (&shown.image.gpu, shown.view.placement(), shown.view.scale())),
+        };
+        if let Some((image, placement, scale)) = image {
+            let scale_factor = window.scale_factor() as f32;
+            let view = image_view(placement, scale, size, scale_factor, dark);
+            gpu.renderer.set_view(image, &view);
         }
 
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -343,8 +387,8 @@ impl App {
                     ..Default::default()
                 })
                 .forget_lifetime();
-            if let Some(shown) = &self.shown {
-                gpu.renderer.draw(&mut pass, &shown.image.gpu);
+            if let Some((image, ..)) = image {
+                gpu.renderer.draw(&mut pass, image);
             }
             if let Some(interface) = &self.interface {
                 interface.draw(&mut pass, pixel_size);
@@ -381,6 +425,18 @@ impl App {
         let Some(interface) = &mut self.interface else {
             return Vec::new();
         };
+        if let Some(editor) = &mut self.editor {
+            let notice = self.notice.as_ref().map(|(text, _)| text.as_str());
+            let mut actions = Vec::new();
+            let repaint_after = interface.update(gpu, window, |ui| {
+                actions.extend(editor.show(ui, notice));
+            });
+            self.interface_wake = Instant::now().checked_add(repaint_after);
+            for action in actions {
+                self.run_editor_action(action);
+            }
+            return Vec::new();
+        }
         let image = self.shown.as_ref().map(|shown| ImageStatus {
             path: &shown.path,
             size: shown.image.gpu.size(),
@@ -405,8 +461,10 @@ impl App {
             show_info: self.show_info,
             show_bar,
         };
-        let (commands, repaint_after) =
-            interface.update(gpu, window, &status, self.dialog.as_mut());
+        let mut commands = Vec::new();
+        let repaint_after = interface.update(gpu, window, |ui| {
+            ui::show(ui, &status, self.dialog.as_mut(), &mut commands);
+        });
         self.interface_wake = Instant::now().checked_add(repaint_after);
         commands
     }
@@ -541,6 +599,15 @@ impl ApplicationHandler<AppEvent> for App {
                     self.preloaded.remove(&path);
                 }
             }
+            AppEvent::Editor(event) => {
+                if let Some(failure) = self
+                    .editor
+                    .as_mut()
+                    .and_then(|editor| editor.on_worker_event(event))
+                {
+                    self.notify(failure);
+                }
+            }
             AppEvent::FileTask(result) => self.on_file_result(result),
             AppEvent::FolderListed { path, folder } => {
                 if self.requested.as_ref() == Some(&path) {
@@ -577,7 +644,15 @@ impl ApplicationHandler<AppEvent> for App {
             .is_some_and(Interface::wants_keyboard);
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => match &mut self.editor {
+                Some(editor) => {
+                    if let Some(action) = editor.request_close(Close::App) {
+                        self.run_editor_action(action);
+                    }
+                    self.request_redraw();
+                }
+                None => event_loop.exit(),
+            },
             WindowEvent::RedrawRequested => self.draw(event_loop),
             WindowEvent::Resized(size) => {
                 if let (Some(surface), Some(gpu)) = (&mut self.surface, &self.gpu) {
@@ -587,14 +662,21 @@ impl ApplicationHandler<AppEvent> for App {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::ThemeChanged(_) => self.apply_theme(),
-            WindowEvent::DroppedFile(path) => self.open(path),
+            WindowEvent::DroppedFile(path) => self.open_or_add(path),
             WindowEvent::KeyboardInput { event, .. }
                 if event.state.is_pressed() && !interface_has_keyboard && self.dialog.is_none() =>
             {
-                if let Some(command) = Command::from_key(&event, self.modifiers) {
+                if let Some(editor) = &mut self.editor {
+                    if let Some(action) = editor.on_key(&event, self.modifiers) {
+                        self.run_editor_action(action);
+                    }
+                    self.request_redraw();
+                } else if let Some(command) = Command::from_key(&event, self.modifiers) {
                     self.run(command);
                 }
             }
+            // The editor gets its pointer input through the interface.
+            _ if self.editor.is_some() => {}
             WindowEvent::CursorMoved { position, .. } => {
                 self.on_cursor_moved([position.x as f32, position.y as f32]);
             }
@@ -647,8 +729,13 @@ fn change_view(view: &mut View, command: Command) {
     }
 }
 
-fn image_view(view: &View, target_size: [f32; 2], scale_factor: f32, dark: bool) -> ImageView {
-    let placement = view.placement();
+fn image_view(
+    placement: Placement,
+    scale: f32,
+    target_size: [f32; 2],
+    scale_factor: f32,
+    dark: bool,
+) -> ImageView {
     let gray = |value| Rgba8([value, value, value, 255]);
     let (light_cell, dark_cell) = if dark { (52, 40) } else { (255, 229) };
     ImageView {
@@ -656,7 +743,7 @@ fn image_view(view: &View, target_size: [f32; 2], scale_factor: f32, dark: bool)
         axis_y: placement.axis_y,
         origin: placement.origin,
         target_size,
-        sampling: if view.scale() >= SHARP_FROM_SCALE {
+        sampling: if scale >= SHARP_FROM_SCALE {
             Sampling::Sharp
         } else {
             Sampling::Smooth

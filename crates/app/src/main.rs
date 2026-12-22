@@ -2,6 +2,7 @@
 
 mod app;
 mod command;
+mod editor;
 mod files;
 mod folder;
 mod gpu;

@@ -1,0 +1,305 @@
+//! Positions and hit tests on the canvas, independent of how things are drawn.
+
+use document::{Affine, Layer, Point, Region, RegionShape, Transform};
+use pixels::Size;
+
+/// Axis-aligned area on the canvas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub min: Point,
+    pub max: Point,
+}
+
+impl Area {
+    pub fn between(a: Point, b: Point) -> Self {
+        Self {
+            min: Point::new(a.x.min(b.x), a.y.min(b.y)),
+            max: Point::new(a.x.max(b.x), a.y.max(b.y)),
+        }
+    }
+
+    pub fn whole(canvas: Size) -> Self {
+        Self::between(
+            Point::default(),
+            Point::new(canvas.width as f32, canvas.height as f32),
+        )
+    }
+
+    pub fn width(&self) -> f32 {
+        self.max.x - self.min.x
+    }
+
+    pub fn height(&self) -> f32 {
+        self.max.y - self.min.y
+    }
+
+    pub fn center(&self) -> Point {
+        Point::new(
+            (self.min.x + self.max.x) / 2.0,
+            (self.min.y + self.max.y) / 2.0,
+        )
+    }
+
+    /// Whole pixels within the canvas, or `None` if nothing is left.
+    pub fn snapped(&self, canvas: Size) -> Option<Self> {
+        let clamp = |value: f32, side: u32| value.round().clamp(0.0, side as f32);
+        let area = Self {
+            min: Point::new(
+                clamp(self.min.x, canvas.width),
+                clamp(self.min.y, canvas.height),
+            ),
+            max: Point::new(
+                clamp(self.max.x, canvas.width),
+                clamp(self.max.y, canvas.height),
+            ),
+        };
+        (area.width() >= 1.0 && area.height() >= 1.0).then_some(area)
+    }
+
+    pub fn size(&self) -> Size {
+        Size::new(self.width().round() as u32, self.height().round() as u32)
+    }
+
+    pub fn corners(&self) -> [Point; 4] {
+        [
+            self.min,
+            Point::new(self.max.x, self.min.y),
+            self.max,
+            Point::new(self.min.x, self.max.y),
+        ]
+    }
+
+    /// The same area as seen from a layer's own pixels.
+    pub fn on_layer(&self, layer: &Layer, content: Size, shape: RegionShape) -> Option<Region> {
+        let inverse = layer.transform.to_canvas(content).inverse()?;
+        Some(Region {
+            shape,
+            corners: self.corners().map(|corner| inverse.apply(corner)),
+        })
+    }
+}
+
+/// `anchor` stays put while the opposite corner follows `pointer`.
+pub fn area_with_aspect(anchor: Point, pointer: Point, aspect: Option<f32>) -> Area {
+    let Some(aspect) = aspect else {
+        return Area::between(anchor, pointer);
+    };
+    let (dx, dy) = (pointer.x - anchor.x, pointer.y - anchor.y);
+    let width = dx.abs().max(dy.abs() * aspect);
+    Area::between(
+        anchor,
+        Point::new(
+            anchor.x + width.copysign(dx),
+            anchor.y + (width / aspect).copysign(dy),
+        ),
+    )
+}
+
+/// Something on the selected layer that can be dragged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Handle {
+    /// Position on the content's outline, from -1 to 1 on both axes.
+    Scale {
+        x: f32,
+        y: f32,
+    },
+    Rotate,
+}
+
+pub const SCALE_HANDLES: [(f32, f32); 8] = [
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+    (1.0, 0.0),
+    (1.0, 1.0),
+    (0.0, 1.0),
+    (-1.0, 1.0),
+    (-1.0, 0.0),
+];
+
+/// Where a handle is on the canvas. `rotate_distance` is in canvas pixels.
+pub fn handle_position(
+    transform: Transform,
+    content: Size,
+    handle: Handle,
+    rotate_distance: f32,
+) -> Point {
+    let (half_width, half_height) = (content.width as f32 / 2.0, content.height as f32 / 2.0);
+    let (x, y) = match handle {
+        Handle::Scale { x, y } => (
+            x * half_width * transform.scale_x,
+            y * half_height * transform.scale_y,
+        ),
+        // Above the layer as the user sees it, even if it is mirrored.
+        Handle::Rotate => (
+            0.0,
+            -half_height * transform.scale_y.abs() - rotate_distance,
+        ),
+    };
+    let (sin, cos) = transform.rotation.sin_cos();
+    Point::new(
+        transform.center.x + x * cos - y * sin,
+        transform.center.y + x * sin + y * cos,
+    )
+}
+
+/// The transform after dragging a handle to `pointer`, starting from `start`.
+pub fn drag_handle(
+    start: Transform,
+    content: Size,
+    handle: Handle,
+    pointer: Point,
+    keep_proportions: bool,
+    snap_angle: bool,
+) -> Transform {
+    let mut result = start;
+    match handle {
+        Handle::Rotate => {
+            let angle = (pointer.y - start.center.y).atan2(pointer.x - start.center.x)
+                + std::f32::consts::FRAC_PI_2;
+            let step = std::f32::consts::PI / 12.0;
+            result.rotation = if snap_angle {
+                (angle / step).round() * step
+            } else {
+                angle
+            };
+        }
+        Handle::Scale { x, y } => {
+            // The opposite side of the layer stays where it is.
+            let anchor = handle_position(start, content, Handle::Scale { x: -x, y: -y }, 0.0);
+            let (sin, cos) = start.rotation.sin_cos();
+            let (dx, dy) = (pointer.x - anchor.x, pointer.y - anchor.y);
+            let (along, down) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+            let mut scale_x = if x == 0.0 {
+                start.scale_x
+            } else {
+                along / (x * content.width as f32)
+            };
+            let mut scale_y = if y == 0.0 {
+                start.scale_y
+            } else {
+                down / (y * content.height as f32)
+            };
+            if keep_proportions && x != 0.0 && y != 0.0 {
+                let factor = ((scale_x / start.scale_x) + (scale_y / start.scale_y)) / 2.0;
+                scale_x = start.scale_x * factor;
+                scale_y = start.scale_y * factor;
+            }
+            result.scale_x = at_least_one_pixel(scale_x, content.width);
+            result.scale_y = at_least_one_pixel(scale_y, content.height);
+            let moved = handle_position(result, content, Handle::Scale { x: -x, y: -y }, 0.0);
+            result.center.x += anchor.x - moved.x;
+            result.center.y += anchor.y - moved.y;
+        }
+    }
+    result
+}
+
+fn at_least_one_pixel(scale: f32, side: u32) -> f32 {
+    let smallest = 1.0 / side as f32;
+    if scale.abs() < smallest {
+        smallest.copysign(scale)
+    } else {
+        scale
+    }
+}
+
+pub fn contains(to_canvas: Affine, content: Size, point: Point) -> bool {
+    to_canvas.inverse().is_some_and(|inverse| {
+        let inside = inverse.apply(point);
+        (0.0..content.width as f32).contains(&inside.x)
+            && (0.0..content.height as f32).contains(&inside.y)
+    })
+}
+
+/// Shifts a layer so that its edges or center line up with those of the canvas.
+///
+/// Returns the center to use, and the canvas positions it snapped to.
+pub fn snap(
+    transform: Transform,
+    content: Size,
+    canvas: Size,
+    tolerance: f32,
+) -> (Point, Option<f32>, Option<f32>) {
+    let corners = transform.to_canvas(content).corners(content);
+    let axis = |center: f32, values: [f32; 4], side: u32| {
+        let min = values.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let side = side as f32;
+        [0.0, side / 2.0, side]
+            .into_iter()
+            .flat_map(|line| [min, center, max].map(|value| (line, line - value)))
+            .filter(|(_, distance)| distance.abs() <= tolerance)
+            .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+    };
+    let x = axis(transform.center.x, corners.map(|c| c.x), canvas.width);
+    let y = axis(transform.center.y, corners.map(|c| c.y), canvas.height);
+    let center = Point::new(
+        transform.center.x + x.map_or(0.0, |(_, distance)| distance),
+        transform.center.y + y.map_or(0.0, |(_, distance)| distance),
+    );
+    (center, x.map(|(line, _)| line), y.map(|(line, _)| line))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONTENT: Size = Size::new(100, 50);
+
+    fn rotated() -> Transform {
+        Transform {
+            center: Point::new(200.0, 150.0),
+            scale_x: 1.5,
+            scale_y: -0.5,
+            rotation: 0.6,
+        }
+    }
+
+    #[test]
+    fn scaling_keeps_the_opposite_corner_and_follows_the_pointer() {
+        for (x, y) in SCALE_HANDLES {
+            let handle = Handle::Scale { x, y };
+            let opposite = Handle::Scale { x: -x, y: -y };
+            let grabbed = handle_position(rotated(), CONTENT, handle, 0.0);
+            let pointer = Point::new(grabbed.x + 13.0, grabbed.y - 7.0);
+            let after = drag_handle(rotated(), CONTENT, handle, pointer, false, false);
+            let fixed = handle_position(rotated(), CONTENT, opposite, 0.0);
+            let still = handle_position(after, CONTENT, opposite, 0.0);
+            assert!(fixed.distance(still) < 0.01, "{handle:?}");
+            if x != 0.0 && y != 0.0 {
+                let moved = handle_position(after, CONTENT, handle, 0.0);
+                assert!(moved.distance(pointer) < 0.01, "{handle:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn grabbing_a_handle_without_moving_changes_nothing() {
+        for handle in [Handle::Rotate, Handle::Scale { x: 1.0, y: 1.0 }] {
+            let grabbed = handle_position(rotated(), CONTENT, handle, 20.0);
+            let after = drag_handle(rotated(), CONTENT, handle, grabbed, true, false);
+            assert!((after.rotation - rotated().rotation).abs() < 1e-3);
+            assert!((after.scale_x - rotated().scale_x).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn snapping_picks_the_nearest_line() {
+        let canvas = Size::new(400, 300);
+        let near_left = Transform::at(Point::new(53.0, 100.0));
+        let (center, x, y) = snap(near_left, CONTENT, canvas, 5.0);
+        assert_eq!((center, x, y), (Point::new(50.0, 100.0), Some(0.0), None));
+        let near_middle = Transform::at(Point::new(203.0, 148.0));
+        let (center, x, y) = snap(near_middle, CONTENT, canvas, 5.0);
+        assert_eq!(center, Point::new(200.0, 150.0));
+        assert_eq!((x, y), (Some(200.0), Some(150.0)));
+    }
+
+    #[test]
+    fn aspect_keeps_the_anchor_corner() {
+        let area = area_with_aspect(Point::new(50.0, 50.0), Point::new(10.0, 45.0), Some(2.0));
+        assert_eq!(area.max, Point::new(50.0, 50.0));
+        assert_eq!((area.width(), area.height()), (40.0, 20.0));
+    }
+}

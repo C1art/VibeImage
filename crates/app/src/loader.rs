@@ -7,10 +7,12 @@ use std::{
 
 use codec::{CodecError, Format, Metadata};
 use crossbeam_channel::Sender;
+use pixels::PixelBuffer;
 use render::GpuImage;
 use winit::event_loop::EventLoopProxy;
 
 use crate::{
+    editor::WorkerEvent,
     files::FileResult,
     folder::Folder,
     gpu::{Gpu, GpuError},
@@ -30,6 +32,7 @@ pub enum AppEvent {
         folder: Folder,
     },
     FileTask(FileResult),
+    Editor(WorkerEvent),
 }
 
 /// A job for the file worker, or `None` when there is nothing to report.
@@ -43,6 +46,8 @@ pub struct LoadedImage {
     pub file_size: u64,
     /// Present for animated images only.
     pub player: Option<Player>,
+    /// Kept only for images that have no file to read them from again.
+    pub pixels: Option<Arc<PixelBuffer>>,
 }
 
 /// Runs slow work on background threads.
@@ -161,6 +166,7 @@ fn load_image(path: &Path, gpu: &OnceLock<Gpu>) -> Result<LoadedImage, CodecErro
         format: decoded.format,
         metadata: decoded.metadata,
         file_size,
+        pixels: None,
         player: codec::is_animated(&bytes)
             .then(|| Player::start(bytes, Arc::clone(renderer)))
             .transpose()?,

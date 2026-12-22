@@ -70,6 +70,10 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(GpuError::NoDevice)?;
+        // The default is to panic, which would throw away unsaved edits over a passing problem.
+        device.on_uncaptured_error(Arc::new(|error: wgpu::Error| {
+            eprintln!("VibeImage: graphics error: {error}");
+        }));
         let renderer = Arc::new(Renderer::new(&device, &queue, SURFACE_FORMAT));
         Ok(Self {
             instance,
@@ -86,6 +90,7 @@ impl Gpu {
 pub struct WindowSurface {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    failed: bool,
 }
 
 impl WindowSurface {
@@ -103,7 +108,11 @@ impl WindowSurface {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         config.desired_maximum_frame_latency = 1;
         surface.configure(&gpu.device, &config);
-        Ok(Self { surface, config })
+        Ok(Self {
+            surface,
+            config,
+            failed: false,
+        })
     }
 
     pub fn resize(&mut self, gpu: &Gpu, size: PhysicalSize<u32>) {
@@ -121,15 +130,24 @@ impl WindowSurface {
     /// `None` when there is nothing to draw to right now, such as while minimized.
     pub fn next_frame(&mut self, gpu: &Gpu) -> Option<wgpu::SurfaceTexture> {
         use wgpu::CurrentSurfaceTexture as Current;
+        self.failed = false;
         for _ in 0..2 {
             match self.surface.get_current_texture() {
                 Current::Success(frame) | Current::Suboptimal(frame) => return Some(frame),
-                Current::Outdated | Current::Lost => {
+                Current::Occluded => return None,
+                Current::Timeout => break,
+                // Validation fails if configuring failed the last time.
+                Current::Outdated | Current::Lost | Current::Validation => {
                     self.surface.configure(&gpu.device, &self.config);
                 }
-                Current::Timeout | Current::Occluded | Current::Validation => return None,
             }
         }
+        self.failed = true;
         None
+    }
+
+    /// Whether the last frame was missed because of a problem that may pass.
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 }

@@ -1,9 +1,13 @@
 //! What happens around the file actions: starting them and reacting to their results.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use codec::{Format, LossPolicy, Metadata, Reorientation};
 use library::Library;
+use pixels::Size;
 
 use super::{App, Shown, WELCOME};
 use crate::{
@@ -16,7 +20,7 @@ use crate::{
 const PASTED_NAME: &str = "Pasted image";
 
 impl Shown {
-    fn change(&self) -> Reorientation {
+    pub(super) fn change(&self) -> Reorientation {
         let (mirrored, turn) = self.view.orientation();
         Reorientation { mirrored, turn }
     }
@@ -47,6 +51,17 @@ impl App {
             }
             Command::ShowSettings => {
                 self.dialog = Some(Dialog::Settings(self.library.settings.clone()));
+                return true;
+            }
+            Command::Edit => {
+                self.edit_shown();
+                return true;
+            }
+            Command::NewCanvas => {
+                self.dialog = Some(Dialog::NewCanvas {
+                    size: Size::new(1920, 1080),
+                    transparent: false,
+                });
                 return true;
             }
             Command::ConfirmDialog => {
@@ -113,6 +128,9 @@ impl App {
             Some(Dialog::Settings(settings)) => {
                 self.change_library(move |library| library.settings = settings);
             }
+            Some(Dialog::NewCanvas { size, transparent }) => {
+                self.create_canvas(size, transparent);
+            }
             None => {}
         }
     }
@@ -131,7 +149,7 @@ impl App {
 
     pub(super) fn on_file_result(&mut self, result: FileResult) {
         match result {
-            FileResult::Picked(path) => self.open(path),
+            FileResult::Picked(path) => self.open_or_add(path),
             FileResult::Notice(text) => self.notify(text),
             FileResult::OrientationSaved(path) => {
                 self.notify("Rotation saved".into());
@@ -164,6 +182,9 @@ impl App {
                 self.loader.list_folder(&to);
             }
             FileResult::Deleted(path) => self.on_deleted(&path),
+            FileResult::Pasted(pixels) if self.editor.is_some() => {
+                self.add_to_editor(PASTED_NAME, Arc::new(pixels));
+            }
             FileResult::Pasted(pixels) => {
                 let gpu = self.loader.gpu();
                 self.requested = None;
@@ -174,6 +195,7 @@ impl App {
                         metadata: Metadata::default(),
                         file_size: 0,
                         player: None,
+                        pixels: Some(Arc::new(pixels)),
                     };
                     Some(FileResult::PasteReady(Box::new(image)))
                 });
@@ -181,6 +203,18 @@ impl App {
             FileResult::LibraryChanged(library) => {
                 self.library = library;
                 self.apply_theme();
+            }
+            FileResult::EditorReady(source) => self.start_editor(*source),
+            FileResult::LayerReady { name, image } => self.add_to_editor(&name, image),
+            FileResult::ProjectSaved {
+                path,
+                document,
+                close,
+            } => self.on_project_saved(path, *document, close),
+            FileResult::Merged { before, ids, image } => {
+                if let Some(editor) = &mut self.editor {
+                    editor.finish_merge(&before, &ids, image);
+                }
             }
             FileResult::PasteReady(image) => {
                 self.requested = None;

@@ -5,14 +5,21 @@ use std::{
     cell::RefCell,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use arboard::{Clipboard, ImageData};
-use codec::{LossPolicy, ReorientOutcome, Reorientation};
+use codec::{EncodeOptions, LossPolicy, Metadata, ReorientOutcome, Reorientation};
+use compose::Composer;
+use document::{Document, LayerId, PROJECT_EXTENSION};
 use library::{Library, LibraryError};
-use pixels::{PixelBuffer, Size};
+use pixels::{PixelBuffer, QuarterTurn, Size};
 
-use crate::{loader::LoadedImage, platform};
+use crate::{
+    editor::{Close, EditorSource, ExportSettings},
+    loader::LoadedImage,
+    platform,
+};
 
 #[derive(Debug)]
 pub enum FileResult {
@@ -31,6 +38,22 @@ pub enum FileResult {
     Pasted(PixelBuffer),
     PasteReady(Box<LoadedImage>),
     LibraryChanged(Library),
+    EditorReady(Box<EditorSource>),
+    /// An image to add to the open editor.
+    LayerReady {
+        name: String,
+        image: Arc<PixelBuffer>,
+    },
+    ProjectSaved {
+        path: PathBuf,
+        document: Box<Document>,
+        close: Option<Close>,
+    },
+    Merged {
+        before: Box<Document>,
+        ids: Vec<LayerId>,
+        image: Arc<PixelBuffer>,
+    },
     /// Something worth telling the user.
     Notice(String),
 }
@@ -112,16 +135,21 @@ pub fn show_in_folder(path: &Path) -> Option<FileResult> {
 pub fn copy_image(path: &Path, change: Reorientation) -> FileResult {
     let copied = codec::decode_file(path)
         .map_err(|error| error.to_string())
-        .and_then(|decoded| {
-            let image = change.apply(&decoded.pixels);
-            with_clipboard(|clipboard| {
-                clipboard.set_image(ImageData {
-                    width: image.size().width as usize,
-                    height: image.size().height as usize,
-                    bytes: Cow::Owned(image.into_bytes()),
-                })
-            })
-        });
+        .and_then(|decoded| copy_pixels(change.apply(&decoded.pixels)));
+    copy_notice(copied)
+}
+
+pub fn copy_pixels(image: PixelBuffer) -> Result<(), String> {
+    with_clipboard(|clipboard| {
+        clipboard.set_image(ImageData {
+            width: image.size().width as usize,
+            height: image.size().height as usize,
+            bytes: Cow::Owned(image.into_bytes()),
+        })
+    })
+}
+
+pub fn copy_notice(copied: Result<(), String>) -> FileResult {
     FileResult::Notice(match copied {
         Ok(()) => "Image copied".into(),
         Err(reason) => format!("Can't copy the image: {reason}"),
@@ -154,6 +182,155 @@ pub fn paste() -> FileResult {
             || FileResult::Notice("There is no image to paste".into()),
             FileResult::Pasted,
         )
+}
+
+pub fn is_project(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(PROJECT_EXTENSION))
+}
+
+pub fn open_project(path: PathBuf) -> FileResult {
+    let document = codec::read_file(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| document::read_project(&bytes).map_err(|error| error.to_string()));
+    match document {
+        Ok(document) => FileResult::EditorReady(Box::new(EditorSource {
+            name: stem(&path),
+            document,
+            project_path: Some(path),
+            metadata: Metadata::default(),
+        })),
+        Err(reason) => FileResult::Notice(format!("Can't open the project: {reason}")),
+    }
+}
+
+/// `pasted` replaces the file for images that don't have one.
+pub fn open_in_editor(
+    path: &Path,
+    change: Reorientation,
+    pasted: Option<Arc<PixelBuffer>>,
+) -> FileResult {
+    let image = match pasted {
+        Some(pixels) => Ok((pixels, Metadata::default())),
+        None => codec::decode_file(path).map(|image| (Arc::new(image.pixels), image.metadata)),
+    };
+    match image {
+        Ok((pixels, metadata)) => {
+            let is_unchanged = !change.mirrored && change.turn == QuarterTurn::None;
+            let pixels = if is_unchanged {
+                pixels
+            } else {
+                Arc::new(change.apply(&pixels))
+            };
+            let name = stem(path);
+            FileResult::EditorReady(Box::new(EditorSource {
+                document: Document::from_image(&name, pixels),
+                name,
+                project_path: None,
+                metadata,
+            }))
+        }
+        Err(error) => FileResult::Notice(format!("Can't edit this image: {error}")),
+    }
+}
+
+pub fn open_layer(path: &Path) -> FileResult {
+    match codec::decode_file(path) {
+        Ok(image) => FileResult::LayerReady {
+            name: stem(path),
+            image: Arc::new(image.pixels),
+        },
+        Err(error) => FileResult::Notice(format!("Can't add this image: {error}")),
+    }
+}
+
+/// Asks for a path unless there is one already. `None` if the user cancels.
+pub fn save_project(
+    path: Option<PathBuf>,
+    name: &str,
+    document: Document,
+    close: Option<Close>,
+) -> Option<FileResult> {
+    let path = path.or_else(|| {
+        let name = format!("{name}.{PROJECT_EXTENSION}");
+        platform::choose_save_path(&name, "VibeImage project", &[PROJECT_EXTENSION])
+    })?;
+    let saved = document::write_project(&document)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| {
+            let is_intact = |written: &[u8]| {
+                document::read_project(written).is_ok_and(|read| read.has_same_content(&document))
+            };
+            codec::save_file(&path, &bytes, is_intact).map_err(|error| error.to_string())
+        });
+    Some(match saved {
+        Ok(()) => FileResult::ProjectSaved {
+            path,
+            document: Box::new(document),
+            close,
+        },
+        Err(reason) => FileResult::Notice(format!("Can't save the project: {reason}")),
+    })
+}
+
+pub fn export(
+    name: &str,
+    document: &Document,
+    metadata: &Metadata,
+    settings: ExportSettings,
+) -> Option<FileResult> {
+    let extensions = settings.format.extensions();
+    // Suggests a new name, so that the original isn't replaced by accident.
+    let name = format!("{name} edited.{}", extensions.first()?);
+    let path = platform::choose_save_path(&name, settings.format.name(), extensions)?;
+    let options = EncodeOptions {
+        quality: settings.quality,
+        ..EncodeOptions::new(settings.format)
+    };
+    let saved = Composer::new()
+        .render(document, settings.scale / 100.0)
+        .map_err(|error| error.to_string())
+        .and_then(|image| {
+            let bytes =
+                codec::encode(&image, metadata, options).map_err(|error| error.to_string())?;
+            let is_intact = |written: &[u8]| {
+                codec::decode_as(written, settings.format)
+                    .is_ok_and(|read| read.pixels.size() == image.size())
+            };
+            codec::save_file(&path, &bytes, is_intact).map_err(|error| error.to_string())
+        });
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Some(FileResult::Notice(match saved {
+        Ok(()) => format!("Exported {name}"),
+        Err(reason) => format!("Can't export {name}: {reason}"),
+    }))
+}
+
+pub fn copy_document(document: &Document) -> FileResult {
+    copy_notice(
+        Composer::new()
+            .render(document, 1.0)
+            .map_err(|error| error.to_string())
+            .and_then(copy_pixels),
+    )
+}
+
+pub fn merge(document: Box<Document>, ids: Vec<LayerId>) -> FileResult {
+    match Composer::new().render(&document, 1.0) {
+        Ok(image) => FileResult::Merged {
+            before: document,
+            ids,
+            image: Arc::new(image),
+        },
+        Err(error) => FileResult::Notice(format!("Can't merge the layers: {error}")),
+    }
+}
+
+pub fn stem(path: &Path) -> String {
+    path.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn with_clipboard<T>(

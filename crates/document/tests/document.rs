@@ -152,3 +152,16 @@ fn cropping_and_resizing_keep_layers_in_place_on_the_picture() {
     assert_eq!(transform.center, Point::new(80.0, 40.0));
     assert_eq!((transform.scale_x, transform.scale_y), (2.0, 2.0));
 }
+
+#[test]
+fn reopened_projects_count_as_the_same_whatever_was_deleted_before() {
+    let mut document = Document::new(Size::new(8, 8));
+    let first = document.add_layer("Gone", LayerContent::Paint(Size::new(8, 8)));
+    document.add_layer("Kept", LayerContent::Paint(Size::new(8, 8)));
+    document.remove_layer(first);
+    let reopened = read_project(&write_project(&document).unwrap()).unwrap();
+    assert!(reopened.has_same_content(&document));
+    let kept = document.layers()[0].id();
+    document.layer_mut(kept).unwrap().opacity = 0.5;
+    assert!(!reopened.has_same_content(&document));
+}

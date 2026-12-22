@@ -29,6 +29,21 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 
 ## Editor
 
+- [x] Opens on request for the current image, a pasted image or a new canvas
+- [x] Undo and redo of every edit; originals are never changed
+- [x] Layered project files (`.vibe`), and a question before unsaved changes are lost
+- [x] Export as PNG, JPEG, WebP (lossless), BMP or TIFF, with quality and size
+- [x] Image layers: add with the file dialog, drag and drop or paste
+- [x] Reorder, rename, duplicate, hide, delete and merge layers; opacity and blend modes
+- [x] Move, scale, rotate and flip layers, snapping to the canvas
+- [x] Crop with fixed proportions and straightening; resize the image or the canvas
+- [x] Light and color adjustments, blur, sharpen, black and white, invert
+- [x] Rectangle and ellipse selection: copy, cut, clear, crop
+- [x] Text with installed fonts, size, style, color and alignment
+- [x] Rectangles, ellipses, lines and arrows
+- [x] Brush, eraser and color picker
+- [x] Layer masks, painted with brush and eraser
+
 ## App and release
 
 - [x] Startup benchmark (no Windows results yet)

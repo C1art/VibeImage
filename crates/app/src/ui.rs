@@ -107,22 +107,15 @@ impl Interface {
         self.context.egui_wants_keyboard_input()
     }
 
-    /// Lays out the interface and returns what the user clicked.
+    /// Lays out the interface and returns when it wants to be drawn again.
     pub fn update(
         &mut self,
         gpu: &Gpu,
         window: &Arc<Window>,
-        status: &Status<'_>,
-        mut dialog: Option<&mut Dialog>,
-    ) -> (Vec<Command>, std::time::Duration) {
-        let mut commands = Vec::new();
+        mut show: impl FnMut(&mut Ui),
+    ) -> std::time::Duration {
         let input = self.input.take_egui_input(window);
-        let mut output = self.context.run_ui(input, |ui| {
-            show(ui, status, &mut commands);
-            if let Some(dialog) = dialog.as_deref_mut() {
-                dialog::show(ui.ctx(), dialog, &mut commands);
-            }
-        });
+        let mut output = self.context.run_ui(input, |ui| show(ui));
         self.input
             .handle_platform_output(window, output.platform_output);
         for (id, deltas) in std::mem::take(&mut output.textures_delta.set) {
@@ -138,11 +131,10 @@ impl Interface {
         self.primitives = self
             .context
             .tessellate(output.shapes, output.pixels_per_point);
-        let repaint_after = output
+        output
             .viewport_output
             .get(&egui::ViewportId::ROOT)
-            .map_or(std::time::Duration::MAX, |viewport| viewport.repaint_delay);
-        (commands, repaint_after)
+            .map_or(std::time::Duration::MAX, |viewport| viewport.repaint_delay)
     }
 
     pub fn prepare(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, size: [u32; 2]) {
@@ -187,7 +179,16 @@ fn fonts() -> FontDefinitions {
     fonts
 }
 
-fn show(ui: &mut Ui, status: &Status<'_>, commands: &mut Vec<Command>) {
+/// The interface around the viewer. Collects what the user clicked in `commands`.
+pub fn show(
+    ui: &mut Ui,
+    status: &Status<'_>,
+    dialog: Option<&mut Dialog>,
+    commands: &mut Vec<Command>,
+) {
+    if let Some(dialog) = dialog {
+        dialog::show(ui.ctx(), dialog, commands);
+    }
     if status.show_bar {
         egui::Panel::bottom("bar")
             .exact_size(BAR_HEIGHT)
@@ -198,6 +199,15 @@ fn show(ui: &mut Ui, status: &Status<'_>, commands: &mut Vec<Command>) {
                     if let Some(image) = &status.image {
                         show_bar(ui, image, status.show_info, commands);
                     } else {
+                        let new = "New canvas (Ctrl+N)";
+                        button(
+                            commands,
+                            ui,
+                            icon::FILE_PLUS,
+                            new,
+                            false,
+                            Command::NewCanvas,
+                        );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             show_settings_button(ui, commands);
                         });
@@ -326,6 +336,16 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
         button(commands, ui, icon, hint, false, Command::TogglePlayback);
     }
 
+    ui.separator();
+    let edit = egui::Button::new(format!("{} Edit", icon::PENCIL_SIMPLE));
+    if ui
+        .add(edit)
+        .on_hover_text("Open in the editor (E)")
+        .clicked()
+    {
+        commands.push(Command::Edit);
+    }
+
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         show_settings_button(ui, commands);
         button(
@@ -422,6 +442,7 @@ fn show_menu(ui: &mut Ui, commands: &mut Vec<Command>) {
         item(ui, "Copy image", "Ctrl+C", Command::CopyImage);
         item(ui, "Copy path", "Ctrl+Shift+C", Command::CopyPath);
         item(ui, "Paste image", "Ctrl+V", Command::Paste);
+        item(ui, "New canvas", "Ctrl+N", Command::NewCanvas);
         ui.separator();
         item(ui, "Show in Explorer", "Ctrl+E", Command::ShowInFolder);
         item(ui, "Rename", "F2", Command::Rename);
