@@ -137,10 +137,12 @@ fn add_orientation(tiff: &[u8], directory: &Directory, value: u16) -> Vec<u8> {
     let existing = &tiff[directory.entries()];
     // Entries must stay sorted by tag.
     let split = existing
-        .chunks_exact(ENTRY_LENGTH)
+        .as_chunks::<ENTRY_LENGTH>()
+        .0
+        .iter()
         .take_while(|entry| {
             order
-                .read_u16(entry, 0)
+                .read_u16(&entry[..], 0)
                 .is_some_and(|tag| tag < ORIENTATION_TAG)
         })
         .count()
