@@ -1,4 +1,4 @@
-use std::{fs::File, io::Cursor, io::Read, path::Path};
+use std::{fs::File, io::Cursor, io::Read, panic, path::Path};
 
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use pixels::{PixelBuffer, Size};
@@ -62,6 +62,12 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedImage, CodecError> {
 
 /// Decodes a file whose format was already [identified](Format::identify).
 pub fn decode_as(bytes: &[u8], format: Format) -> Result<DecodedImage, CodecError> {
+    // A decoder that trips over a damaged file must not take the calling thread with it.
+    panic::catch_unwind(|| decode_unguarded(bytes, format))
+        .unwrap_or_else(|_| Err(CodecError::Corrupt("the decoder failed".into())))
+}
+
+fn decode_unguarded(bytes: &[u8], format: Format) -> Result<DecodedImage, CodecError> {
     let without_metadata = |pixels, icc: Option<Vec<u8>>| DecodedImage {
         pixels: match &icc {
             Some(icc) => convert_to_srgb(pixels, icc),
