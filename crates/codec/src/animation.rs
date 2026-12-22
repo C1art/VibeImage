@@ -70,3 +70,17 @@ pub fn decode_animation(
     }
     Ok(())
 }
+
+/// Whether the file claims to have more than one frame; cheap, decodes no pixels.
+pub fn is_animated(bytes: &[u8]) -> bool {
+    let input = Cursor::new(bytes);
+    match Format::detect(bytes) {
+        // GIF has no frame count, so any GIF may be animated.
+        Some(Format::Gif) => true,
+        Some(Format::WebP) => WebPDecoder::new(input).is_ok_and(|decoder| decoder.has_animation()),
+        Some(Format::Png) => PngDecoder::with_limits(input, limits())
+            .and_then(|decoder| decoder.is_apng())
+            .unwrap_or(false),
+        _ => false,
+    }
+}

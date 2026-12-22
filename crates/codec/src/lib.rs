@@ -6,13 +6,16 @@ mod decode;
 mod encode;
 mod error;
 mod format;
+mod jpeg_exif;
 mod metadata;
+mod orient;
 mod save;
 
-pub use animation::{Frame, decode_animation};
+pub use animation::{Frame, decode_animation, is_animated};
 pub use decode::{DecodedImage, decode, decode_file, read_file};
 pub use encode::{EncodeOptions, encode};
 pub use error::CodecError;
 pub use format::Format;
 pub use metadata::{Metadata, MetadataEntry};
+pub use orient::{LossPolicy, ReorientOutcome, Reorientation, reorient_file};
 pub use save::save_file;
