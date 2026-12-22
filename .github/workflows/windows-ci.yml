@@ -88,10 +88,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install, start and uninstall
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $setup = Get-ChildItem target\installer\*-setup.exe | Select-Object -First 1
-          Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+          # Setup starts the app when it is done, so -Wait would wait for that one as well.
+          $install = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -PassThru
+          $install.WaitForExit()
+          Start-Sleep 3
+          Get-Process vibeimage | Stop-Process
           $folder = "$env:LOCALAPPDATA\Programs\VibeImage"
           $image = Resolve-Path tests\fixtures\scene.png
           $app = Start-Process "$folder\vibeimage.exe" -ArgumentList "`"$image`"" -PassThru
