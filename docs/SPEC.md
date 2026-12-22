@@ -56,6 +56,6 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Startup benchmark (no Windows results yet)
 - [x] Windows CI: format, lint and tests on every code push to `dev`
 - [x] App icon and version info
-- [~] Installer for the current user, with "Open with" entries and project file association (`dev`, not tried on Windows)
+- [x] Installer for the current user, with "Open with" entries and project file association (Windows CI installs, starts and uninstalls it; nobody has used it by hand yet)
 - [~] Version tags build and publish a GitHub release (`dev`, never run)
 - [~] Daily update check that offers the new installer (`dev`, needs a first release to try)
