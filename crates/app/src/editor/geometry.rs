@@ -25,6 +25,21 @@ impl Area {
         )
     }
 
+    /// The largest centered area with the given proportions that stays free of empty corners when
+    /// the canvas content is turned around its center.
+    pub fn within_turned(canvas: Size, radians: f32, aspect: f32) -> Self {
+        let (sin, cos) = (radians.sin().abs(), radians.cos().abs());
+        let whole = Self::whole(canvas);
+        let height =
+            (whole.width() / (aspect * cos + sin)).min(whole.height() / (aspect * sin + cos));
+        let half = Point::new(height * aspect / 2.0, height / 2.0);
+        let center = whole.center();
+        Self {
+            min: Point::new(center.x - half.x, center.y - half.y),
+            max: Point::new(center.x + half.x, center.y + half.y),
+        }
+    }
+
     pub fn width(&self) -> f32 {
         self.max.x - self.min.x
     }
@@ -248,6 +263,25 @@ pub fn snap(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn straightening_leaves_no_empty_corners_and_wastes_nothing() {
+        let canvas = Size::new(1200, 800);
+        for (degrees, aspect) in [(0.0_f32, 1.5), (7.0, 1.5), (-30.0, 1.0), (45.0, 0.5)] {
+            let angle = degrees.to_radians();
+            let area = Area::within_turned(canvas, angle, aspect);
+            assert!((area.width() / area.height() - aspect).abs() < 1e-3);
+            // Turned back, every corner has to be on the canvas, and one on its edge.
+            let distances = area.corners().map(|corner| {
+                let (x, y) = (corner.x - 600.0, corner.y - 400.0);
+                let u = x * angle.cos() + y * angle.sin();
+                let v = y * angle.cos() - x * angle.sin();
+                (600.0 - u.abs()).min(400.0 - v.abs())
+            });
+            let closest = distances.into_iter().fold(f32::INFINITY, f32::min);
+            assert!(closest.abs() < 0.01, "{degrees}: {closest}");
+        }
+    }
 
     const CONTENT: Size = Size::new(100, 50);
 

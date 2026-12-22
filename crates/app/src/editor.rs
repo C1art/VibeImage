@@ -510,6 +510,11 @@ impl Editor {
     fn set_straighten(&mut self, degrees: f32) {
         if self.straighten != degrees {
             self.straighten = degrees;
+            if let Some(crop) = &mut self.crop {
+                let aspect = crop.width() / crop.height();
+                let canvas = self.history.document().canvas();
+                *crop = Area::within_turned(canvas, degrees.to_radians(), aspect);
+            }
             // The document itself only changes once the crop is applied.
             self.requested = None;
         }
