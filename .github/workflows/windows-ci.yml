@@ -1,0 +1,42 @@
+# Windows CI: format, lint and test
+# Runs only when work lands on dev, or when started by hand, to keep usage low.
+name: Windows
+
+on:
+  push:
+    branches: [dev]
+    paths-ignore: ["**.md", LICENSE, .gitignore]
+  workflow_dispatch:
+
+# A newer push to the same branch cancels a run still in progress.
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
