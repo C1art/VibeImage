@@ -1,14 +1,19 @@
-# Windows CI: format, lint and test
-# Runs only when work lands on dev, or when started by hand, to keep usage low.
+# Windows CI: format, lint and test, and build the installer when it is wanted
+#
+# Runs when work lands on dev, or when started by hand, to keep usage low. The installer is
+# built for version tags, manual runs, and pushes with "[installer]" in the commit message.
+# Pushing a version tag such as v0.1.0 publishes the installer as a GitHub release.
 name: Windows
 
 on:
   push:
     branches: [dev]
+    tags: ["v*"]
     paths-ignore: ["**.md", LICENSE, .gitignore]
   workflow_dispatch:
 
-# A newer push to the same branch cancels a run still in progress.
+# A newer push to the same branch cancels a run still in progress. Tags each have their own
+# group, so a release is never cancelled.
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
@@ -26,6 +31,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Compare the tag with the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1
+          $expected = "v" + $match.Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne $expected) {
+            Write-Error "Tag $env:GITHUB_REF_NAME does not match version $expected in Cargo.toml"
+            exit 1
+          }
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -40,3 +56,68 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+  installer:
+    needs: check
+    if: >-
+      github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[installer]')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Release build
+        run: cargo build --release --locked -p app
+
+      - name: Update check reaches GitHub
+        run: cargo test -p update --locked -- --ignored
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer\vibeimage.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install, start and uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target\installer\*-setup.exe | Select-Object -First 1
+          Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+          $folder = "$env:LOCALAPPDATA\Programs\VibeImage"
+          $image = Resolve-Path tests\fixtures\scene.png
+          $app = Start-Process "$folder\vibeimage.exe" -ArgumentList "`"$image`"" -PassThru
+          Start-Sleep 8
+          if ($app.HasExited) { Write-Error "The app closed with code $($app.ExitCode)"; exit 1 }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          $shot.Save("$PWD\target\installer\screenshot.png")
+          Stop-Process $app
+          Start-Sleep 1
+          Start-Process "$folder\unins000.exe" -ArgumentList "/VERYSILENT" -Wait
+          Start-Sleep 3
+          if (Test-Path "$folder\vibeimage.exe") { Write-Error "Uninstalling left files"; exit 1 }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VibeImage-installer
+          path: target/installer/*
+          retention-days: 14
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          name: VibeImage ${{ github.ref_name }}
+          files: target/installer/*.exe
+          generate_release_notes: true
