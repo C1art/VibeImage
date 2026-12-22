@@ -90,6 +90,8 @@ impl Gpu {
 pub struct WindowSurface {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    /// Asking for a frame before configuring has worked at least once is a panic.
+    configured: bool,
     failed: bool,
 }
 
@@ -107,19 +109,31 @@ impl WindowSurface {
         config.format = SURFACE_FORMAT;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         config.desired_maximum_frame_latency = 1;
-        surface.configure(&gpu.device, &config);
-        Ok(Self {
+        let mut surface = Self {
             surface,
             config,
+            configured: false,
             failed: false,
-        })
+        };
+        surface.configure(gpu);
+        Ok(surface)
+    }
+
+    /// Fails when the device is too busy, for example.
+    fn configure(&mut self, gpu: &Gpu) {
+        let errors = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.surface.configure(&gpu.device, &self.config);
+        match pollster::block_on(errors.pop()) {
+            None => self.configured = true,
+            Some(error) => eprintln!("VibeImage: graphics error: {error}"),
+        }
     }
 
     pub fn resize(&mut self, gpu: &Gpu, size: PhysicalSize<u32>) {
         if size.width > 0 && size.height > 0 {
             self.config.width = size.width;
             self.config.height = size.height;
-            self.surface.configure(&gpu.device, &self.config);
+            self.configure(gpu);
         }
     }
 
@@ -132,13 +146,17 @@ impl WindowSurface {
         use wgpu::CurrentSurfaceTexture as Current;
         self.failed = false;
         for _ in 0..2 {
+            if !self.configured {
+                self.configure(gpu);
+                continue;
+            }
             match self.surface.get_current_texture() {
                 Current::Success(frame) | Current::Suboptimal(frame) => return Some(frame),
                 Current::Occluded => return None,
                 Current::Timeout => break,
                 // Validation fails if configuring failed the last time.
                 Current::Outdated | Current::Lost | Current::Validation => {
-                    self.surface.configure(&gpu.device, &self.config);
+                    self.configure(gpu);
                 }
             }
         }
