@@ -42,6 +42,7 @@ Cargo workspace:
 - `installer/` — Inno Setup script
 - `.github/workflows/windows-ci.yml` — builds, lints and tests on Windows
 - `tests/fixtures/` — small images for tests
+- `docs/SPEC.md` — feature scope and status; check it before feature work and update it in the same commit
 
 ## Commands
 
