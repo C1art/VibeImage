@@ -1,3 +1,4 @@
+use crate::language::{key, tr};
 use codec::Format;
 use document::ShapeKind;
 use egui_phosphor::regular as icon;
@@ -54,19 +55,19 @@ impl Tool {
         }
     }
 
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Move => "Move and transform",
-            Self::Select => "Select an area",
-            Self::Crop => "Crop",
-            Self::Brush => "Brush",
-            Self::Eraser => "Eraser",
-            Self::Clone => "Clone other parts of the layer",
-            Self::Heal => "Heal spots and scratches",
-            Self::Text => "Text",
-            Self::Shape => "Shape",
-            Self::Picker => "Pick a color",
-            Self::Hand => "Move the view",
+            Self::Move => tr("Move and transform"),
+            Self::Select => tr("Select an area"),
+            Self::Crop => tr("Crop"),
+            Self::Brush => tr("Brush"),
+            Self::Eraser => tr("Eraser"),
+            Self::Clone => tr("Clone other parts of the layer"),
+            Self::Heal => tr("Heal spots and scratches"),
+            Self::Text => tr("Text"),
+            Self::Shape => tr("Shape"),
+            Self::Picker => tr("Pick a color"),
+            Self::Hand => tr("Move the view"),
         }
     }
 
@@ -98,7 +99,7 @@ pub enum Selector {
 
 /// Width to height; `None` lets both change freely.
 pub const ASPECTS: [(&str, Option<f32>); 7] = [
-    ("Free", None),
+    (key("Free"), None),
     ("1:1", Some(1.0)),
     ("4:3", Some(4.0 / 3.0)),
     ("3:2", Some(1.5)),

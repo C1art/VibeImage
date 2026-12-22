@@ -1,5 +1,6 @@
 //! The levels and curves controls.
 
+use crate::language::{key, tr};
 use compose::Curve;
 use document::{Curves, Layer, Levels, Point};
 use egui::{Color32, Rect, Sense, Ui, Vec2};
@@ -23,10 +24,10 @@ pub enum Channel {
 
 impl Channel {
     const ALL: [(Self, &str, Color32); 4] = [
-        (Self::All, "All", Color32::LIGHT_GRAY),
-        (Self::Red, "Red", Color32::from_rgb(240, 80, 80)),
-        (Self::Green, "Green", Color32::from_rgb(80, 200, 100)),
-        (Self::Blue, "Blue", Color32::from_rgb(90, 140, 255)),
+        (Self::All, key("All"), Color32::LIGHT_GRAY),
+        (Self::Red, key("Red"), Color32::from_rgb(240, 80, 80)),
+        (Self::Green, key("Green"), Color32::from_rgb(80, 200, 100)),
+        (Self::Blue, key("Blue"), Color32::from_rgb(90, 140, 255)),
     ];
 
     fn points(self, curves: &mut Curves) -> &mut Vec<Point> {
@@ -58,22 +59,24 @@ impl Editor {
     pub(super) fn show_tones(&mut self, ui: &mut Ui, layer: &Layer) {
         let id = layer.id();
         let mut levels = layer.levels;
-        let slider = |ui: &mut Ui, value: &mut f32, range, label: &str| {
-            let is_gamma = label == "Middle";
-            let slider = egui::Slider::new(value, range)
-                .logarithmic(is_gamma)
-                .fixed_decimals(2)
-                .text(label);
-            let response = ui.add(slider);
-            (
-                response.changed(),
-                response.drag_stopped() || response.lost_focus(),
-            )
-        };
+        let slider =
+            |ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, label: &str| {
+                // Black and white start at zero, where a logarithm wouldn't work.
+                let is_gamma = *range.start() >= 0.1;
+                let slider = egui::Slider::new(value, range)
+                    .logarithmic(is_gamma)
+                    .fixed_decimals(2)
+                    .text(label);
+                let response = ui.add(slider);
+                (
+                    response.changed(),
+                    response.drag_stopped() || response.lost_focus(),
+                )
+            };
         let results = [
-            slider(ui, &mut levels.black, 0.0..=0.95, "Black"),
-            slider(ui, &mut levels.gamma, 0.1..=10.0, "Middle"),
-            slider(ui, &mut levels.white, 0.05..=1.0, "White"),
+            slider(ui, &mut levels.black, 0.0..=0.95, tr("Black")),
+            slider(ui, &mut levels.gamma, 0.1..=10.0, tr("Middle")),
+            slider(ui, &mut levels.white, 0.05..=1.0, tr("White")),
         ];
         if results.iter().any(|(changed, _)| *changed) {
             if levels.black > levels.white - 0.05 {
@@ -92,14 +95,14 @@ impl Editor {
 
         ui.horizontal(|ui| {
             for (channel, name, _) in Channel::ALL {
-                ui.selectable_value(&mut self.curve_channel, channel, name);
+                ui.selectable_value(&mut self.curve_channel, channel, tr(name));
             }
         });
         self.show_curve(ui, layer);
         let is_neutral = levels == Levels::default() && layer.curves == Curves::default();
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!is_neutral, egui::Button::new("Reset"))
+                .add_enabled(!is_neutral, egui::Button::new(tr("Reset")))
                 .clicked()
             {
                 self.edit(|document| {
@@ -109,7 +112,7 @@ impl Editor {
                     }
                 });
             }
-            ui.weak("Right-click removes a point");
+            ui.weak(tr("Right-click removes a point"));
         });
     }
 

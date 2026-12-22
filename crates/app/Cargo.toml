@@ -25,6 +25,7 @@ library.workspace = true
 pixels.workspace = true
 pollster.workspace = true
 render.workspace = true
+serde_json.workspace = true
 update.workspace = true
 wgpu.workspace = true
 winit.workspace = true

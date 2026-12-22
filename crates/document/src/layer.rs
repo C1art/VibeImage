@@ -30,17 +30,6 @@ impl BlendMode {
         Self::Darken,
         Self::Lighten,
     ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Normal => "Normal",
-            Self::Multiply => "Multiply",
-            Self::Screen => "Screen",
-            Self::Overlay => "Overlay",
-            Self::Darken => "Darken",
-            Self::Lighten => "Lighten",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

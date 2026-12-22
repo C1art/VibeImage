@@ -24,12 +24,15 @@ use winit::{
     window::{CursorIcon, Fullscreen, Theme, Window, WindowId},
 };
 
+use crate::language::{key, tr};
+use crate::tf;
 use crate::{
     command::Command,
     editor::{Close, Editor, EditorSource},
     files,
     folder::Folder,
     gpu::{Gpu, GpuError, WindowSurface},
+    language,
     loader::{AppEvent, LoadedImage, Loader},
     platform,
     player::Player,
@@ -47,7 +50,7 @@ const FRAME_RETRY: Duration = Duration::from_millis(250);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// From here on, single pixels are worth seeing as squares.
 const SHARP_FROM_SCALE: f32 = 2.0;
-const WELCOME: &str = "Drop an image here, or press Ctrl+O to open one";
+const WELCOME: &str = key("Drop an image here, or press Ctrl+O to open one");
 /// Makes the app report its startup time and quit; used by the startup benchmark.
 pub const BENCHMARK_VARIABLE: &str = "VIBEIMAGE_STARTUP_BENCHMARK";
 
@@ -228,6 +231,11 @@ impl App {
                 self.window.as_ref().and_then(|window| window.theme()) != Some(Theme::Light)
             }
         }
+    }
+
+    fn apply_settings(&self) {
+        language::set(self.library.settings.language);
+        self.apply_theme();
     }
 
     fn apply_theme(&self) {
@@ -446,7 +454,7 @@ impl App {
             return;
         }
         self.interface = Some(Interface::new(gpu, window));
-        self.apply_theme();
+        self.apply_settings();
         window.request_redraw();
     }
 
@@ -486,7 +494,14 @@ impl App {
         });
         let status = Status {
             image,
-            message: self.message.as_deref(),
+            message: self.message.as_deref().map(|message| {
+                // Set before the language is known.
+                if message == WELCOME {
+                    tr(WELCOME)
+                } else {
+                    message
+                }
+            }),
             notice: self.notice.as_ref().map(|(text, _)| text.as_str()),
             recent: &self.library.recent,
             show_info: self.show_info,
@@ -632,7 +647,11 @@ impl ApplicationHandler<AppEvent> for App {
                         Ok(image) => self.show(path, image, true),
                         Err(error) => {
                             let name = path.file_name().unwrap_or_default().to_string_lossy();
-                            self.message = Some(format!("Can't open {name}: {error}"));
+                            self.message = Some(tf!(
+                                "Can't open {name}: {error}",
+                                name = name,
+                                error = error
+                            ));
                             self.shown = None;
                             if self.folder.position(&path).is_none() {
                                 self.loader.list_folder(&path);

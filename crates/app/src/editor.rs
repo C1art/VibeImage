@@ -17,6 +17,8 @@ use document::{Document, EditKey, History, Layer, LayerContent, LayerId, Mask, P
 use pixels::{PixelBuffer, Rgba8, Size};
 use render::Renderer;
 
+use crate::language::tr;
+use crate::tf;
 use crate::view::View;
 use canvas::Drag;
 use dialog::EditorDialog;
@@ -192,7 +194,9 @@ impl Editor {
                 self.fonts = fonts;
                 None
             }
-            WorkerEvent::Failed(reason) => Some(format!("Can't show the image: {reason}")),
+            WorkerEvent::Failed(reason) => {
+                Some(tf!("Can't show the image: {reason}", reason = reason))
+            }
         }
     }
 
@@ -412,7 +416,7 @@ impl Editor {
 
     fn add_paint_layer(&mut self) {
         let size = self.document().canvas();
-        let id = self.edit(|document| document.add_layer("Paint", LayerContent::Paint(size)));
+        let id = self.edit(|document| document.add_layer(tr("Paint"), LayerContent::Paint(size)));
         self.select_layer(Some(id));
     }
 

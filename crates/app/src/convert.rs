@@ -1,5 +1,6 @@
 //! Converts and resizes many images at once. The originals are never touched.
 
+use crate::language::tr;
 use std::{
     collections::HashSet,
     fs, io,
@@ -105,9 +106,9 @@ fn convert(
 ) -> Result<(), String> {
     let bytes = codec::read_file(file).map_err(|error| error.to_string())?;
     if codec::is_animated(&bytes) {
-        return Err("animations can't be converted".into());
+        return Err(tr("animations can't be converted").into());
     }
-    let format = Format::identify(&bytes, file).ok_or("this file type isn't supported")?;
+    let format = Format::identify(&bytes, file).ok_or(tr("this file type isn't supported"))?;
     let decoded = codec::decode_as(&bytes, format).map_err(|error| error.to_string())?;
     drop(bytes);
     let image = match settings.max_side {

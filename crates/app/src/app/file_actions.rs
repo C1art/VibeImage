@@ -10,6 +10,8 @@ use library::Library;
 use pixels::Size;
 
 use super::{App, Shown, WELCOME};
+use crate::language::{key, tr};
+use crate::tf;
 use crate::{
     command::Command,
     files::{self, FileResult},
@@ -17,7 +19,7 @@ use crate::{
     ui::Dialog,
 };
 
-const PASTED_NAME: &str = "Pasted image";
+const PASTED_NAME: &str = key("Pasted image");
 
 impl Shown {
     pub(super) fn change(&self) -> Reorientation {
@@ -111,7 +113,7 @@ impl App {
                 });
             }
             Command::Print => {
-                self.notify("Preparing to print…".into());
+                self.notify(tr("Preparing to print…").into());
                 self.loader
                     .run_file_job(move || files::print(&path, change));
             }
@@ -167,7 +169,7 @@ impl App {
             FileResult::Picked(path) => self.open_or_add(path),
             FileResult::Notice(text) => self.notify(text),
             FileResult::OrientationSaved(path) => {
-                self.notify("Rotation saved".into());
+                self.notify(tr("Rotation saved").into());
                 self.preloaded.remove(&path);
                 self.thumbnails.forget(&path);
                 if self.is_current(&path) {
@@ -199,7 +201,7 @@ impl App {
             }
             FileResult::Deleted(path) => self.on_deleted(&path),
             FileResult::Pasted(pixels) if self.editor.is_some() => {
-                self.add_to_editor(PASTED_NAME, Arc::new(pixels));
+                self.add_to_editor(tr(PASTED_NAME), Arc::new(pixels));
             }
             FileResult::Pasted(pixels) => {
                 let gpu = self.loader.gpu();
@@ -218,14 +220,14 @@ impl App {
             }
             FileResult::LibraryChanged(library) => {
                 self.library = library;
-                self.apply_theme();
+                self.apply_settings();
                 self.look_for_updates();
             }
             FileResult::UpdateFound(update) => self.update.found(update),
             FileResult::UpdateDownloaded(path) => self.install_update(&path),
             FileResult::UpdateFailed(reason) => {
                 self.update.retry();
-                self.notify(format!("Can't download the update: {reason}"));
+                self.notify(tf!("Can't download the update: {reason}", reason = reason));
             }
             FileResult::EditorReady(source) => self.start_editor(*source),
             FileResult::LayerReady { name, image } => self.add_to_editor(&name, image),
@@ -241,13 +243,13 @@ impl App {
             }
             FileResult::PasteReady(image) => {
                 self.requested = None;
-                self.show(PathBuf::from(PASTED_NAME), *image, false);
+                self.show(PathBuf::from(tr(PASTED_NAME)), *image, false);
             }
         }
     }
 
     fn on_deleted(&mut self, path: &Path) {
-        self.notify("Moved to the Recycle Bin".into());
+        self.notify(tr("Moved to the Recycle Bin").into());
         let neighbor = self.folder.neighbor(path, 1).map(ToOwned::to_owned);
         self.preloaded.remove(path);
         let was_current = self.is_current(path);

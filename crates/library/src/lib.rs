@@ -7,5 +7,5 @@ mod store;
 
 pub use error::LibraryError;
 pub use recent::RecentFiles;
-pub use settings::{Settings, ThemeChoice, WheelAction};
+pub use settings::{LanguageChoice, Settings, ThemeChoice, WheelAction};
 pub use store::{Library, data_folder};

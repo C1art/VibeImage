@@ -208,7 +208,7 @@ fn scene_matches_the_reference() {
     layer.adjustments.temperature = 0.4;
     for (index, blend) in BlendMode::ALL.into_iter().enumerate() {
         let color = Rgba8([230, 160, 40, 220]);
-        let id = document.add_layer(blend.name(), filled(Size::new(20, 60), color));
+        let id = document.add_layer(&format!("{blend:?}"), filled(Size::new(20, 60), color));
         let layer = document.layer_mut(id).unwrap();
         layer.blend = blend;
         layer.opacity = 0.9;

@@ -19,6 +19,7 @@ use super::{
     tool::{ASPECTS, Selector, Tool},
     worker::WandRequest,
 };
+use crate::language::tr;
 use crate::view::{Placement, View};
 
 /// In logical points.
@@ -508,7 +509,7 @@ impl Editor {
 
     fn add_text(&mut self, position: Point) {
         let content = TextContent {
-            text: "Text".into(),
+            text: tr("Text").into(),
             font: if cfg!(windows) {
                 "Segoe UI"
             } else {
@@ -524,7 +525,7 @@ impl Editor {
             alignment: Alignment::Left,
         };
         let id = self.edit(|document| {
-            let id = document.add_layer("Text", LayerContent::Text(content));
+            let id = document.add_layer(tr("Text"), LayerContent::Text(content));
             if let Some(layer) = document.layer_mut(id) {
                 layer.transform.center = position;
             }
@@ -783,11 +784,11 @@ impl Editor {
     }
 }
 
-pub const fn shape_name(kind: ShapeKind) -> &'static str {
+pub fn shape_name(kind: ShapeKind) -> &'static str {
     match kind {
-        ShapeKind::Rectangle => "Rectangle",
-        ShapeKind::Ellipse => "Ellipse",
-        ShapeKind::Line => "Line",
-        ShapeKind::Arrow => "Arrow",
+        ShapeKind::Rectangle => tr("Rectangle"),
+        ShapeKind::Ellipse => tr("Ellipse"),
+        ShapeKind::Line => tr("Line"),
+        ShapeKind::Arrow => tr("Arrow"),
     }
 }

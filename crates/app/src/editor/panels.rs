@@ -1,5 +1,6 @@
 //! The editor's bars and the side panel.
 
+use crate::language::{key, tr};
 use document::{
     Adjustments, Alignment, BlendMode, Filters, Layer, LayerContent, LayerId, ShapeKind,
 };
@@ -73,49 +74,50 @@ impl Editor {
     }
 
     fn show_top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<EditorAction>) {
-        if icon_button(ui, icon::ARROW_LEFT, "Back to viewing", false) {
+        if icon_button(ui, icon::ARROW_LEFT, tr("Back to viewing"), false) {
             actions.extend(self.request_close(Close::Editor));
         }
         ui.separator();
         let (can_undo, can_redo) = (self.history.can_undo(), self.history.can_redo());
         ui.add_enabled_ui(can_undo, |ui| {
-            if icon_button(ui, icon::ARROW_U_UP_LEFT, "Undo (Ctrl+Z)", false) {
+            if icon_button(ui, icon::ARROW_U_UP_LEFT, tr("Undo (Ctrl+Z)"), false) {
                 self.undo();
             }
         });
         ui.add_enabled_ui(can_redo, |ui| {
-            if icon_button(ui, icon::ARROW_U_UP_RIGHT, "Redo (Ctrl+Y)", false) {
+            if icon_button(ui, icon::ARROW_U_UP_RIGHT, tr("Redo (Ctrl+Y)"), false) {
                 self.redo();
             }
         });
         ui.separator();
-        ui.menu_button("Image", |ui| {
+        ui.menu_button(tr("Image"), |ui| {
             ui.set_min_width(190.0);
-            if ui.button("Resize image…").clicked() {
+            if ui.button(tr("Resize image…")).clicked() {
                 self.open_resize_image();
                 ui.close();
             }
-            if ui.button("Resize canvas…").clicked() {
+            if ui.button(tr("Resize canvas…")).clicked() {
                 self.open_resize_canvas();
                 ui.close();
             }
-            let crop = egui::Button::new("Crop to selection");
+            let crop = egui::Button::new(tr("Crop to selection"));
             if ui.add_enabled(self.selection.is_some(), crop).clicked() {
                 self.crop_to_selection();
                 ui.close();
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let export = egui::Button::new(format!("{} Export", icon::EXPORT)).selected(true);
+            let export =
+                egui::Button::new(format!("{} {}", icon::EXPORT, tr("Export"))).selected(true);
             if ui
                 .add(export)
-                .on_hover_text("Save as an image (Ctrl+E)")
+                .on_hover_text(tr("Save as an image (Ctrl+E)"))
                 .clicked()
             {
                 self.open_export();
             }
-            let save = format!("{} Save project", icon::FLOPPY_DISK);
-            let hint = "Keep all layers in a project file (Ctrl+S)";
+            let save = format!("{} {}", icon::FLOPPY_DISK, tr("Save project"));
+            let hint = tr("Keep all layers in a project file (Ctrl+S)");
             if ui.button(save).on_hover_text(hint).clicked() {
                 actions.push(EditorAction::SaveProject {
                     choose_path: false,
@@ -129,7 +131,7 @@ impl Editor {
                 .min_size([48.0, 30.0].into());
             if ui
                 .add(zoom)
-                .on_hover_text("Switch between fit (0) and 100% (1)")
+                .on_hover_text(tr("Switch between fit (0) and 100% (1)"))
                 .clicked()
             {
                 self.view.toggle_actual_size(self.view.center());
@@ -147,35 +149,41 @@ impl Editor {
         let settings = &mut self.settings;
         match self.tool {
             Tool::Move => {
-                ui.weak("Drag to move. Shift: straight or free proportions. Ctrl: no snapping.");
+                ui.weak(tr(
+                    "Drag to move. Shift: straight or free proportions. Ctrl: no snapping.",
+                ));
             }
             Tool::Select => {
                 for (selector, icon, hint) in [
-                    (Selector::Rectangle, icon::RECTANGLE_DASHED, "Rectangle"),
-                    (Selector::Ellipse, icon::CIRCLE_DASHED, "Ellipse"),
-                    (Selector::Freeform, icon::LASSO, "Freeform"),
-                    (Selector::Wand, icon::MAGIC_WAND, "Similar colors"),
+                    (Selector::Rectangle, icon::RECTANGLE_DASHED, tr("Rectangle")),
+                    (Selector::Ellipse, icon::CIRCLE_DASHED, tr("Ellipse")),
+                    (Selector::Freeform, icon::LASSO, tr("Freeform")),
+                    (Selector::Wand, icon::MAGIC_WAND, tr("Similar colors")),
                 ] {
                     if icon_button(ui, icon, hint, settings.selector == selector) {
                         settings.selector = selector;
                     }
                 }
                 if settings.selector == Selector::Wand {
-                    percent_slider(ui, &mut settings.tolerance, 0.0, "Tolerance");
-                    ui.checkbox(&mut settings.wand_everywhere, "Everywhere");
+                    percent_slider(ui, &mut settings.tolerance, 0.0, tr("Tolerance"));
+                    ui.checkbox(&mut settings.wand_everywhere, tr("Everywhere"));
                 }
                 if self.selection.is_some() {
                     ui.separator();
-                    if ui.button("Clear area").on_hover_text("Del").clicked() {
+                    if ui.button(tr("Clear area")).on_hover_text("Del").clicked() {
                         self.delete();
                     }
-                    if ui.button("Crop to selection").clicked() {
+                    if ui.button(tr("Crop to selection")).clicked() {
                         self.crop_to_selection();
                     }
-                    if ui.button("Invert").on_hover_text("Ctrl+Shift+I").clicked() {
+                    if ui
+                        .button(tr("Invert"))
+                        .on_hover_text("Ctrl+Shift+I")
+                        .clicked()
+                    {
                         self.invert_selection();
                     }
-                    if ui.button("Deselect").on_hover_text("Ctrl+D").clicked() {
+                    if ui.button(tr("Deselect")).on_hover_text("Ctrl+D").clicked() {
                         self.selection = None;
                     }
                 }
@@ -189,30 +197,30 @@ impl Editor {
                     egui::Slider::new(&mut settings.brush_diameter, 1.0..=1000.0)
                         .logarithmic(true)
                         .fixed_decimals(0)
-                        .text("Size"),
+                        .text(tr("Size")),
                 )
                 .on_hover_text("[ and ]");
-                percent_slider(ui, &mut settings.brush_hardness, 0.0, "Hardness");
-                percent_slider(ui, &mut settings.brush_opacity, 0.01, "Opacity");
+                percent_slider(ui, &mut settings.brush_hardness, 0.0, tr("Hardness"));
+                percent_slider(ui, &mut settings.brush_opacity, 0.01, tr("Opacity"));
                 if self.tool == Tool::Clone {
                     ui.separator();
                     ui.weak(if self.clone_source.is_none() {
-                        "Click the place to copy from"
+                        tr("Click the place to copy from")
                     } else {
-                        "Alt+click to copy from another place"
+                        tr("Alt+click to copy from another place")
                     });
                 } else if self.tool != Tool::Heal && self.paints_mask {
                     ui.separator();
                     ui.weak(if self.tool == Tool::Brush {
-                        "Mask: painting shows the layer again"
+                        tr("Mask: painting shows the layer again")
                     } else {
-                        "Mask: erasing hides the layer"
+                        tr("Mask: erasing hides the layer")
                     });
                 }
             }
             Tool::Text => {
                 color_button(ui, &mut settings.color);
-                ui.weak("Click where the text should go.");
+                ui.weak(tr("Click where the text should go."));
             }
             Tool::Shape => {
                 color_button(ui, &mut settings.color);
@@ -228,23 +236,25 @@ impl Editor {
                 }
                 let is_line = matches!(settings.shape, ShapeKind::Line | ShapeKind::Arrow);
                 if !is_line {
-                    ui.checkbox(&mut settings.shape_filled, "Filled");
+                    ui.checkbox(&mut settings.shape_filled, tr("Filled"));
                 }
                 if is_line || !settings.shape_filled {
                     ui.add(
                         egui::Slider::new(&mut settings.shape_stroke, 1.0..=100.0)
                             .logarithmic(true)
                             .fixed_decimals(0)
-                            .text("Thickness"),
+                            .text(tr("Thickness")),
                     );
                 }
             }
             Tool::Picker => {
                 color_button(ui, &mut settings.color);
-                ui.weak("Click on the image to pick its color.");
+                ui.weak(tr("Click on the image to pick its color."));
             }
             Tool::Hand => {
-                ui.weak("Drag to move the view. Holding Space does the same with any tool.");
+                ui.weak(tr(
+                    "Drag to move the view. Holding Space does the same with any tool.",
+                ));
             }
         }
     }
@@ -252,11 +262,11 @@ impl Editor {
     fn show_crop_options(&mut self, ui: &mut Ui) {
         let before = self.settings.aspect;
         egui::ComboBox::from_id_salt("aspect")
-            .selected_text(ASPECTS[before].0)
+            .selected_text(tr(ASPECTS[before].0))
             .width(70.0)
             .show_ui(ui, |ui| {
                 for (index, (name, _)) in ASPECTS.iter().enumerate() {
-                    ui.selectable_value(&mut self.settings.aspect, index, *name);
+                    ui.selectable_value(&mut self.settings.aspect, index, tr(name));
                 }
             });
         if self.settings.aspect != before
@@ -277,17 +287,17 @@ impl Editor {
             egui::Slider::new(&mut straighten, -45.0..=45.0)
                 .suffix("°")
                 .fixed_decimals(1)
-                .text("Straighten"),
+                .text(tr("Straighten")),
         );
         self.set_straighten(straighten);
         if let Some(size) = self.crop.map(|area| area.size()) {
             ui.weak(format!("{} × {}", size.width, size.height));
         }
-        let apply = egui::Button::new("Apply").selected(true);
+        let apply = egui::Button::new(tr("Apply")).selected(true);
         if ui.add(apply).on_hover_text("Enter").clicked() {
             self.apply_crop();
         }
-        if ui.button("Cancel").on_hover_text("Esc").clicked() {
+        if ui.button(tr("Cancel")).on_hover_text("Esc").clicked() {
             self.set_tool(Tool::Move);
         }
     }
@@ -295,20 +305,20 @@ impl Editor {
     fn show_layers(&mut self, ui: &mut Ui, actions: &mut Vec<EditorAction>) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if icon_button(ui, icon::IMAGE, "Add an image (Ctrl+O)", false) {
+            if icon_button(ui, icon::IMAGE, tr("Add an image (Ctrl+O)"), false) {
                 actions.push(EditorAction::AddImages);
             }
-            if icon_button(ui, icon::PLUS, "New empty layer (Ctrl+Shift+N)", false) {
+            if icon_button(ui, icon::PLUS, tr("New empty layer (Ctrl+Shift+N)"), false) {
                 self.add_paint_layer();
             }
             ui.add_enabled_ui(self.selected.is_some(), |ui| {
-                if icon_button(ui, icon::COPY, "Duplicate (Ctrl+J)", false) {
+                if icon_button(ui, icon::COPY, tr("Duplicate (Ctrl+J)"), false) {
                     self.duplicate();
                 }
-                if icon_button(ui, icon::CARET_UP, "Move up (Ctrl+])", false) {
+                if icon_button(ui, icon::CARET_UP, tr("Move up (Ctrl+])"), false) {
                     self.move_selected(1);
                 }
-                if icon_button(ui, icon::CARET_DOWN, "Move down (Ctrl+[)", false) {
+                if icon_button(ui, icon::CARET_DOWN, tr("Move down (Ctrl+[)"), false) {
                     self.move_selected(-1);
                 }
                 let has_below = self
@@ -316,11 +326,11 @@ impl Editor {
                     .and_then(|id| self.document().index_of(id))
                     .is_some_and(|index| index > 0);
                 ui.add_enabled_ui(has_below, |ui| {
-                    if icon_button(ui, icon::ARROWS_MERGE, "Merge down", false) {
+                    if icon_button(ui, icon::ARROWS_MERGE, tr("Merge down"), false) {
                         actions.extend(self.merge_down());
                     }
                 });
-                if icon_button(ui, icon::TRASH, "Delete layer", false) {
+                if icon_button(ui, icon::TRASH, tr("Delete layer"), false) {
                     self.delete_layer();
                 }
             });
@@ -329,7 +339,7 @@ impl Editor {
 
         let layers = self.document().layers().to_vec();
         if layers.is_empty() {
-            ui.weak("No layers yet. Add an image or start painting.");
+            ui.weak(tr("No layers yet. Add an image or start painting."));
         }
         ui.spacing_mut().item_spacing.y = 2.0;
         let top = ui.cursor().min.y;
@@ -389,7 +399,7 @@ impl Editor {
             icon::EYE_SLASH
         };
         let eye = egui::Button::new(RichText::new(eye).size(16.0)).frame(false);
-        if row.add(eye).on_hover_text("Show or hide").clicked() {
+        if row.add(eye).on_hover_text(tr("Show or hide")).clicked() {
             self.edit(|document| {
                 if let Some(layer) = document.layer_mut(id) {
                     layer.visible = !layer.visible;
@@ -443,17 +453,17 @@ impl Editor {
             "opacity",
             layer.opacity,
             0.0,
-            "Opacity",
+            tr("Opacity"),
             |l, value| {
                 l.opacity = value;
             },
         );
         let mut blend = layer.blend;
-        egui::ComboBox::from_label("Blending")
-            .selected_text(blend.name())
+        egui::ComboBox::from_label(tr("Blending"))
+            .selected_text(blend_name(blend))
             .show_ui(ui, |ui| {
                 for mode in BlendMode::ALL {
-                    ui.selectable_value(&mut blend, mode, mode.name());
+                    ui.selectable_value(&mut blend, mode, blend_name(mode));
                 }
             });
         if blend != layer.blend {
@@ -467,12 +477,13 @@ impl Editor {
         }
         self.show_transform(ui, layer);
         let is_drawn = !matches!(layer.content, LayerContent::Image(_));
-        egui::CollapsingHeader::new("Adjustments")
+        egui::CollapsingHeader::new(tr("Adjustments"))
             .default_open(!is_drawn)
             .show(ui, |ui| self.show_adjustments(ui, layer));
-        egui::CollapsingHeader::new("Levels and curves").show(ui, |ui| self.show_tones(ui, layer));
-        egui::CollapsingHeader::new("Effects").show(ui, |ui| self.show_filters(ui, layer));
-        egui::CollapsingHeader::new("Mask")
+        egui::CollapsingHeader::new(tr("Levels and curves"))
+            .show(ui, |ui| self.show_tones(ui, layer));
+        egui::CollapsingHeader::new(tr("Effects")).show(ui, |ui| self.show_filters(ui, layer));
+        egui::CollapsingHeader::new(tr("Mask"))
             .default_open(layer.mask.is_some())
             .show(ui, |ui| self.show_mask(ui, layer));
     }
@@ -498,7 +509,7 @@ impl Editor {
                 .range(0.1..=10_000.0)
                 .suffix("%")
                 .max_decimals(1);
-            if field(ui, "Scale", drag) {
+            if field(ui, tr("Scale"), drag) {
                 let factor = scale / 100.0 / transform.scale_x.abs();
                 transform.scale_x *= factor;
                 transform.scale_y *= factor;
@@ -507,31 +518,31 @@ impl Editor {
             let drag = egui::DragValue::new(&mut degrees)
                 .suffix("°")
                 .max_decimals(1);
-            if field(ui, "Angle", drag) {
+            if field(ui, tr("Angle"), drag) {
                 transform.rotation = degrees.to_radians();
             }
             ui.end_row();
         });
         ui.horizontal(|ui| {
-            if icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Rotate left", false) {
+            if icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, tr("Rotate left"), false) {
                 transform.rotation -= std::f32::consts::FRAC_PI_2;
                 is_done = true;
             }
-            if icon_button(ui, icon::ARROW_CLOCKWISE, "Rotate right", false) {
+            if icon_button(ui, icon::ARROW_CLOCKWISE, tr("Rotate right"), false) {
                 transform.rotation += std::f32::consts::FRAC_PI_2;
                 is_done = true;
             }
-            if icon_button(ui, icon::FLIP_HORIZONTAL, "Flip horizontally", false) {
+            if icon_button(ui, icon::FLIP_HORIZONTAL, tr("Flip horizontally"), false) {
                 transform.scale_x = -transform.scale_x;
                 transform.rotation = -transform.rotation;
                 is_done = true;
             }
-            if icon_button(ui, icon::FLIP_VERTICAL, "Flip vertically", false) {
+            if icon_button(ui, icon::FLIP_VERTICAL, tr("Flip vertically"), false) {
                 transform.scale_y = -transform.scale_y;
                 transform.rotation = -transform.rotation;
                 is_done = true;
             }
-            if ui.button("Reset").clicked() {
+            if ui.button(tr("Reset")).clicked() {
                 transform = document::Transform::at(self.document().canvas_center());
                 is_done = true;
             }
@@ -547,23 +558,31 @@ impl Editor {
     fn show_adjustments(&mut self, ui: &mut Ui, layer: &Layer) {
         type Field = fn(&mut Adjustments) -> &mut f32;
         const FIELDS: [(&str, Field); 8] = [
-            ("Brightness", |a| &mut a.brightness),
-            ("Contrast", |a| &mut a.contrast),
-            ("Exposure", |a| &mut a.exposure),
-            ("Highlights", |a| &mut a.highlights),
-            ("Shadows", |a| &mut a.shadows),
-            ("Saturation", |a| &mut a.saturation),
-            ("Warmth", |a| &mut a.temperature),
-            ("Tint", |a| &mut a.tint),
+            (key("Brightness"), |a| &mut a.brightness),
+            (key("Contrast"), |a| &mut a.contrast),
+            (key("Exposure"), |a| &mut a.exposure),
+            (key("Highlights"), |a| &mut a.highlights),
+            (key("Shadows"), |a| &mut a.shadows),
+            (key("Saturation"), |a| &mut a.saturation),
+            (key("Warmth"), |a| &mut a.temperature),
+            (key("Tint"), |a| &mut a.tint),
         ];
         let mut adjustments = layer.adjustments;
         for (label, field) in FIELDS {
             let value = *field(&mut adjustments);
-            self.slider(ui, layer.id(), label, value, -1.0, label, |layer, value| {
-                *field(&mut layer.adjustments) = value;
-            });
+            self.slider(
+                ui,
+                layer.id(),
+                label,
+                value,
+                -1.0,
+                tr(label),
+                |layer, value| {
+                    *field(&mut layer.adjustments) = value;
+                },
+            );
         }
-        let reset = egui::Button::new("Reset");
+        let reset = egui::Button::new(tr("Reset"));
         if ui.add_enabled(!adjustments.is_neutral(), reset).clicked() {
             self.edit_layer(layer.id(), |l| l.adjustments = Adjustments::default());
         }
@@ -577,7 +596,7 @@ impl Editor {
                 .logarithmic(true)
                 .smallest_positive(0.5)
                 .max_decimals(1)
-                .text("Blur"),
+                .text(tr("Blur")),
         );
         self.apply_slider(&blur, id, "blur", |l| l.filters.blur = filters.blur);
         self.slider(
@@ -586,20 +605,20 @@ impl Editor {
             "sharpen",
             filters.sharpen,
             0.0,
-            "Sharpen",
+            tr("Sharpen"),
             |l, value| {
                 l.filters.sharpen = value;
             },
         );
-        ui.checkbox(&mut filters.grayscale, "Black and white");
-        ui.checkbox(&mut filters.invert, "Invert colors");
+        ui.checkbox(&mut filters.grayscale, tr("Black and white"));
+        ui.checkbox(&mut filters.invert, tr("Invert colors"));
         if (filters.grayscale, filters.invert) != (layer.filters.grayscale, layer.filters.invert) {
             self.edit_layer(id, |l| {
                 l.filters.grayscale = filters.grayscale;
                 l.filters.invert = filters.invert;
             });
         }
-        let reset = egui::Button::new("Reset");
+        let reset = egui::Button::new(tr("Reset"));
         if ui.add_enabled(!filters.is_neutral(), reset).clicked() {
             self.edit_layer(id, |l| l.filters = Filters::default());
         }
@@ -608,23 +627,26 @@ impl Editor {
     fn show_mask(&mut self, ui: &mut Ui, layer: &Layer) {
         let id = layer.id();
         let Some(mask) = &layer.mask else {
-            ui.weak("Hides parts of the layer without deleting them.");
-            if ui.button("Add mask").clicked() {
+            ui.weak(tr("Hides parts of the layer without deleting them."));
+            if ui.button(tr("Add mask")).clicked() {
                 self.add_mask(id);
             }
             return;
         };
         let mut enabled = mask.enabled;
-        ui.checkbox(&mut enabled, "Use the mask");
-        ui.checkbox(&mut self.paints_mask, "Brush and eraser change the mask");
+        ui.checkbox(&mut enabled, tr("Use the mask"));
+        ui.checkbox(
+            &mut self.paints_mask,
+            tr("Brush and eraser change the mask"),
+        );
         ui.horizontal(|ui| {
-            if ui.button("Hide all").clicked() {
+            if ui.button(tr("Hide all")).clicked() {
                 self.reset_mask(id, true);
             }
-            if ui.button("Show all").clicked() {
+            if ui.button(tr("Show all")).clicked() {
                 self.reset_mask(id, false);
             }
-            if ui.button("Remove").clicked() {
+            if ui.button(tr("Remove")).clicked() {
                 self.paints_mask = false;
                 self.edit_layer(id, |layer| layer.mask = None);
             }
@@ -680,16 +702,16 @@ impl Editor {
         });
         ui.horizontal(|ui| {
             color_button(ui, &mut text.color);
-            if icon_button(ui, icon::TEXT_B, "Bold", text.bold) {
+            if icon_button(ui, icon::TEXT_B, tr("Bold"), text.bold) {
                 text.bold = !text.bold;
             }
-            if icon_button(ui, icon::TEXT_ITALIC, "Italic", text.italic) {
+            if icon_button(ui, icon::TEXT_ITALIC, tr("Italic"), text.italic) {
                 text.italic = !text.italic;
             }
             for (alignment, icon, hint) in [
-                (Alignment::Left, icon::TEXT_ALIGN_LEFT, "Align left"),
-                (Alignment::Center, icon::TEXT_ALIGN_CENTER, "Center"),
-                (Alignment::Right, icon::TEXT_ALIGN_RIGHT, "Align right"),
+                (Alignment::Left, icon::TEXT_ALIGN_LEFT, tr("Align left")),
+                (Alignment::Center, icon::TEXT_ALIGN_CENTER, tr("Center")),
+                (Alignment::Right, icon::TEXT_ALIGN_RIGHT, tr("Align right")),
             ] {
                 if icon_button(ui, icon, hint, text.alignment == alignment) {
                     text.alignment = alignment;
@@ -716,12 +738,12 @@ impl Editor {
             color_button(ui, &mut shape.color);
             if !is_line {
                 let mut is_filled = shape.stroke_width.is_none();
-                if ui.checkbox(&mut is_filled, "Filled").changed() {
+                if ui.checkbox(&mut is_filled, tr("Filled")).changed() {
                     shape.stroke_width = (!is_filled).then_some(self.settings.shape_stroke);
                 }
             }
             if let Some(width) = &mut shape.stroke_width {
-                ui.label("Thickness");
+                ui.label(tr("Thickness"));
                 let width = ui.add(egui::DragValue::new(width).range(1.0..=500.0).suffix(" px"));
                 is_done |= width.drag_stopped() || width.lost_focus();
             }
@@ -776,6 +798,17 @@ impl Editor {
         if response.drag_stopped() || response.lost_focus() {
             self.finish_edit();
         }
+    }
+}
+
+fn blend_name(blend: BlendMode) -> &'static str {
+    match blend {
+        BlendMode::Normal => tr("Normal"),
+        BlendMode::Multiply => tr("Multiply"),
+        BlendMode::Screen => tr("Screen"),
+        BlendMode::Overlay => tr("Overlay"),
+        BlendMode::Darken => tr("Darken"),
+        BlendMode::Lighten => tr("Lighten"),
     }
 }
 

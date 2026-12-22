@@ -10,6 +10,8 @@ use std::{
 use update::Update;
 
 use super::App;
+use crate::language::tr;
+use crate::tf;
 use crate::{
     editor::{Close, Editor},
     files::{self, FileResult},
@@ -81,7 +83,7 @@ impl App {
         };
         let (update, proxy) = (update.clone(), self.proxy.clone());
         self.update.downloading = true;
-        self.notify("Downloading the update…".into());
+        self.notify(tr("Downloading the update…").into());
         self.run_in_background("update-download", move || {
             let folder = env::temp_dir().join("VibeImage");
             let result = match update::download(&update, &folder) {
@@ -99,14 +101,14 @@ impl App {
             .is_some_and(Editor::has_unsaved_changes)
         {
             self.update.retry();
-            self.notify("The update is ready. Close the project first, then update.".into());
+            self.notify(tr("The update is ready. Close the project first, then update.").into());
             return;
         }
         match platform::run_installer(installer) {
             Ok(()) => self.close_editor(Close::App),
             Err(reason) => {
                 self.update.retry();
-                self.notify(format!("Can't install the update: {reason}"));
+                self.notify(tf!("Can't install the update: {reason}", reason = reason));
             }
         }
     }
@@ -115,7 +117,7 @@ impl App {
         let thread = thread::Builder::new().name(name.into());
         if let Err(error) = thread.spawn(job) {
             self.update.retry();
-            self.notify(format!("Can't look for updates: {error}"));
+            self.notify(tf!("Can't look for updates: {error}", error = error));
         }
     }
 }

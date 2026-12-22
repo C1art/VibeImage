@@ -1,3 +1,4 @@
+use crate::language::tr;
 use codec::Format;
 use egui::{Context, Ui};
 use pixels::Size;
@@ -41,22 +42,26 @@ impl Editor {
             match &mut dialog {
                 EditorDialog::Export => self.show_export(ui, &mut answer),
                 EditorDialog::ResizeImage { size, keeps_aspect } => {
-                    ui.heading("Resize image");
+                    ui.heading(tr("Resize image"));
                     let canvas = self.document().canvas();
                     size_fields(ui, size, keeps_aspect.then_some(canvas));
-                    ui.checkbox(keeps_aspect, "Keep proportions");
-                    buttons(ui, "Resize", None, &mut answer);
+                    ui.checkbox(keeps_aspect, tr("Keep proportions"));
+                    buttons(ui, tr("Resize"), None, &mut answer);
                 }
                 EditorDialog::ResizeCanvas { size } => {
-                    ui.heading("Resize canvas");
-                    ui.label("Changes the space around the layers, not the layers themselves.");
+                    ui.heading(tr("Resize canvas"));
+                    ui.label(tr(
+                        "Changes the space around the layers, not the layers themselves.",
+                    ));
                     size_fields(ui, size, None);
-                    buttons(ui, "Resize", None, &mut answer);
+                    buttons(ui, tr("Resize"), None, &mut answer);
                 }
                 EditorDialog::Unsaved(_) => {
-                    ui.heading("Save your changes?");
-                    ui.label("A project keeps all layers and edits, so you can continue later.");
-                    buttons(ui, "Save project", Some("Don't save"), &mut answer);
+                    ui.heading(tr("Save your changes?"));
+                    ui.label(tr(
+                        "A project keeps all layers and edits, so you can continue later.",
+                    ));
+                    buttons(ui, tr("Save project"), Some(tr("Don't save")), &mut answer);
                 }
             }
         });
@@ -103,7 +108,7 @@ impl Editor {
     }
 
     fn show_export(&mut self, ui: &mut Ui, answer: &mut Option<Answer>) {
-        ui.heading("Export image");
+        ui.heading(tr("Export image"));
         let canvas = self.document().canvas();
         let ExportSettings {
             format,
@@ -116,28 +121,32 @@ impl Editor {
             }
         });
         if *format == Format::Jpeg {
-            ui.add(egui::Slider::new(quality, 1..=100).text("Quality"));
-            ui.weak("JPEG has no transparency; transparent areas become white.");
+            ui.add(egui::Slider::new(quality, 1..=100).text(tr("Quality")));
+            ui.weak(tr(
+                "JPEG has no transparency; transparent areas become white.",
+            ));
         }
         ui.add(
             egui::Slider::new(scale, 1.0..=100.0)
                 .suffix("%")
                 .fixed_decimals(0)
-                .text("Size"),
+                .text(tr("Size")),
         );
         let scaled = |side: u32| ((side as f32 * *scale / 100.0).round() as u32).max(1);
         ui.weak(format!(
-            "{} × {} pixels",
+            "{} × {} px",
             scaled(canvas.width),
             scaled(canvas.height)
         ));
         if *format == Format::Bmp && !self.metadata.is_empty() {
-            ui.weak("BMP can't store camera data such as date and exposure.");
+            ui.weak(tr("BMP can't store camera data such as date and exposure."));
         }
         if self.document().layers().len() > 1 {
-            ui.weak("The image won't contain separate layers. Save a project to keep them.");
+            ui.weak(tr(
+                "The image won't contain separate layers. Save a project to keep them.",
+            ));
         }
-        buttons(ui, "Export", None, answer);
+        buttons(ui, tr("Export"), None, answer);
     }
 
     pub(super) fn open_export(&mut self) {
@@ -169,9 +178,9 @@ fn size_fields(ui: &mut Ui, size: &mut Size, aspect: Option<Size>) {
         .changed()
     };
     ui.horizontal(|ui| {
-        ui.label("Width");
+        ui.label(tr("Width"));
         let width_changed = field(ui, &mut size.width);
-        ui.label("Height");
+        ui.label(tr("Height"));
         let height_changed = field(ui, &mut size.height);
         if let Some(aspect) = aspect {
             let ratio = f64::from(aspect.width) / f64::from(aspect.height);
@@ -200,7 +209,10 @@ fn buttons(ui: &mut Ui, confirm: &str, alternative: Option<&str>, answer: &mut O
         {
             *answer = Some(Answer::Alternative);
         }
-        if ui.add(egui::Button::new("Cancel").min_size(size)).clicked() {
+        if ui
+            .add(egui::Button::new(tr("Cancel")).min_size(size))
+            .clicked()
+        {
             *answer = Some(Answer::Cancel);
         }
     });

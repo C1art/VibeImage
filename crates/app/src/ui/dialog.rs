@@ -2,9 +2,11 @@ use std::path::PathBuf;
 
 use codec::{Format, Reorientation};
 use egui::{Context, Key, RichText, Ui};
-use library::{Settings, ThemeChoice, WheelAction};
+use library::{LanguageChoice, Settings, ThemeChoice, WheelAction};
 use pixels::Size;
 
+use crate::language::{key, tr};
+use crate::tf;
 use crate::{command::Command, convert::ConvertSettings};
 
 /// A question that has to be answered before going on.
@@ -43,7 +45,7 @@ pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Co
         ui.spacing_mut().item_spacing.y = 10.0;
         match dialog {
             Dialog::Rename { path, name } => {
-                ui.heading("Rename");
+                ui.heading(tr("Rename"));
                 let stem_length = PathBuf::from(&*name)
                     .file_stem()
                     .map_or(0, |stem| stem.to_string_lossy().chars().count());
@@ -61,42 +63,41 @@ pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Co
                     output.state.cursor.set_char_range(Some(range));
                     output.state.store(ui.ctx(), output.response.id);
                 }
-                buttons(ui, "Rename", commands);
+                buttons(ui, tr("Rename"), commands);
             }
             Dialog::LossyRotation { losses, .. } => {
-                ui.heading("Save the rotation?");
-                ui.label("Saving rewrites this file, and it would lose:");
+                ui.heading(tr("Save the rotation?"));
+                ui.label(tr("Saving rewrites this file, and it would lose:"));
                 for loss in losses {
-                    ui.label(RichText::new(format!("• {loss}")));
+                    ui.label(RichText::new(format!("• {}", tr(loss))));
                 }
-                buttons(ui, "Save anyway", commands);
+                buttons(ui, tr("Save anyway"), commands);
             }
             Dialog::NewCanvas { size, transparent } => {
-                ui.heading("New canvas");
+                ui.heading(tr("New canvas"));
                 ui.horizontal(|ui| {
-                    for (label, side) in [("Width", &mut size.width), ("Height", &mut size.height)]
+                    for (label, side) in [(tr("Width"), &mut size.width), (tr("Height"), &mut size.height)]
                     {
                         ui.label(label);
                         ui.add(egui::DragValue::new(side).range(1..=16_384).suffix(" px"));
                     }
                 });
-                ui.checkbox(transparent, "Transparent background");
-                buttons(ui, "Create", commands);
+                ui.checkbox(transparent, tr("Transparent background"));
+                buttons(ui, tr("Create"), commands);
             }
             Dialog::Convert { files, settings } => {
                 ui.heading(match files.len() {
-                    1 => "Convert or resize this image".into(),
-                    count => format!("Convert or resize {count} images"),
+                    1 => tr("Convert or resize this image").into(),
+                    count => tf!("Convert or resize {count} images", count = count),
                 });
                 show_convert(ui, settings);
                 ui.weak(
-                    "The new files go into a folder named \"Converted\" next to the originals, \
-                     which stay as they are.",
+                    tr("The new files go into the folder Converted next to the originals, which stay as they are."),
                 );
-                buttons(ui, "Convert", commands);
+                buttons(ui, tr("Convert"), commands);
             }
             Dialog::ConvertFailures { saved, failed } => {
-                ui.heading(format!("{} images couldn't be converted", failed.len()));
+                ui.heading(tf!("{count} images couldn't be converted", count = failed.len()));
                 egui::ScrollArea::vertical()
                     .max_height(220.0)
                     .show(ui, |ui| {
@@ -104,26 +105,25 @@ pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Co
                             ui.label(message);
                         }
                     });
-                ui.weak(format!("{saved} others were saved."));
+                ui.weak(tf!("{saved} others were saved.", saved = saved));
                 ui.vertical_centered(|ui| {
-                    let close = egui::Button::new("Close").min_size([96.0, 30.0].into());
+                    let close = egui::Button::new(tr("Close")).min_size([96.0, 30.0].into());
                     if ui.add(close).clicked() {
                         commands.push(Command::CancelDialog);
                     }
                 });
             }
             Dialog::Update { version } => {
-                ui.heading(format!("Update to VibeImage {version}?"));
+                ui.heading(tf!("Update to VibeImage {version}?", version = version));
                 ui.label(
-                    "The new version is downloaded from GitHub. VibeImage then closes while it \
-                     is installed.",
+                    tr("The new version is downloaded from GitHub. VibeImage then closes while it is installed."),
                 );
-                buttons(ui, "Update", commands);
+                buttons(ui, tr("Update"), commands);
             }
             Dialog::Settings(settings) => {
-                ui.heading("Settings");
+                ui.heading(tr("Settings"));
                 show_settings(ui, settings);
-                buttons(ui, "Save", commands);
+                buttons(ui, tr("Save"), commands);
             }
         }
     });
@@ -136,35 +136,35 @@ fn show_convert(ui: &mut Ui, settings: &mut ConvertSettings) {
     const FORMATS: [(Option<Format>, &str); 5] = [
         (Some(Format::Jpeg), "JPEG"),
         (Some(Format::Png), "PNG"),
-        (Some(Format::WebP), "WebP (lossless)"),
+        (Some(Format::WebP), key("WebP (lossless)")),
         (Some(Format::Tiff), "TIFF"),
-        (None, "Same as the original"),
+        (None, key("Same as the original")),
     ];
     egui::Grid::new("convert")
         .num_columns(2)
         .spacing([24.0, 12.0])
         .show(ui, |ui| {
-            ui.label("Format");
+            ui.label(tr("Format"));
             let current = FORMATS
                 .iter()
                 .find(|(format, _)| *format == settings.format);
             egui::ComboBox::from_id_salt("format")
-                .selected_text(current.map_or("", |(_, name)| name))
+                .selected_text(current.map_or("", |(_, name)| tr(name)))
                 .show_ui(ui, |ui| {
                     for (format, name) in FORMATS {
-                        ui.selectable_value(&mut settings.format, format, name);
+                        ui.selectable_value(&mut settings.format, format, tr(name));
                     }
                 });
             ui.end_row();
             if matches!(settings.format, Some(Format::Jpeg) | None) {
-                ui.label("JPEG quality");
+                ui.label(tr("JPEG quality"));
                 ui.add(egui::Slider::new(&mut settings.quality, 1..=100));
                 ui.end_row();
             }
-            ui.label("Resize");
+            ui.label(tr("Resize"));
             ui.horizontal(|ui| {
                 let mut resizes = settings.max_side.is_some();
-                if ui.checkbox(&mut resizes, "Longest side").changed() {
+                if ui.checkbox(&mut resizes, tr("Longest side")).changed() {
                     settings.max_side = resizes.then_some(1920);
                 }
                 if let Some(side) = &mut settings.max_side {
@@ -180,28 +180,51 @@ fn show_settings(ui: &mut Ui, settings: &mut Settings) {
         .num_columns(2)
         .spacing([24.0, 12.0])
         .show(ui, |ui| {
-            ui.label("Theme");
+            ui.label(tr("Theme"));
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut settings.theme, ThemeChoice::System, "Windows");
-                ui.selectable_value(&mut settings.theme, ThemeChoice::Light, "Light");
-                ui.selectable_value(&mut settings.theme, ThemeChoice::Dark, "Dark");
+                ui.selectable_value(&mut settings.theme, ThemeChoice::Light, tr("Light"));
+                ui.selectable_value(&mut settings.theme, ThemeChoice::Dark, tr("Dark"));
             });
             ui.end_row();
-            ui.label("Mouse wheel")
-                .on_hover_text("Hold Ctrl for the other one");
+            ui.label(tr("Language"));
+            egui::ComboBox::from_id_salt("language")
+                .selected_text(language_name(settings.language))
+                .show_ui(ui, |ui| {
+                    for language in LanguageChoice::ALL {
+                        let name = language_name(language);
+                        ui.selectable_value(&mut settings.language, language, name);
+                    }
+                });
+            ui.end_row();
+            ui.label(tr("Mouse wheel"))
+                .on_hover_text(tr("Hold Ctrl for the other one"));
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut settings.wheel, WheelAction::Zoom, "Zoom");
-                ui.selectable_value(&mut settings.wheel, WheelAction::Browse, "Next image");
+                ui.selectable_value(&mut settings.wheel, WheelAction::Zoom, tr("Zoom"));
+                ui.selectable_value(&mut settings.wheel, WheelAction::Browse, tr("Next image"));
             });
             ui.end_row();
-            ui.label("Filmstrip");
-            ui.checkbox(&mut settings.filmstrip, "Show it below the image");
+            ui.label(tr("Filmstrip"));
+            ui.checkbox(&mut settings.filmstrip, tr("Show it below the image"));
             ui.end_row();
-            ui.label("Updates");
-            ui.checkbox(&mut settings.check_for_updates, "Look for them once a day");
+            ui.label(tr("Updates"));
+            ui.checkbox(
+                &mut settings.check_for_updates,
+                tr("Look for them once a day"),
+            );
             ui.end_row();
         });
     ui.weak(concat!("VibeImage ", env!("CARGO_PKG_VERSION")));
+}
+
+fn language_name(language: LanguageChoice) -> &'static str {
+    match language {
+        LanguageChoice::System => "Windows",
+        LanguageChoice::English => "English",
+        LanguageChoice::German => "Deutsch",
+        LanguageChoice::Spanish => "Español",
+        LanguageChoice::French => "Français",
+    }
 }
 
 fn buttons(ui: &mut Ui, confirm: &str, commands: &mut Vec<Command>) {
@@ -211,7 +234,10 @@ fn buttons(ui: &mut Ui, confirm: &str, commands: &mut Vec<Command>) {
         if ui.add(confirm).clicked() || ui.input(|input| input.key_pressed(Key::Enter)) {
             commands.push(Command::ConfirmDialog);
         }
-        if ui.add(egui::Button::new("Cancel").min_size(size)).clicked() {
+        if ui
+            .add(egui::Button::new(tr("Cancel")).min_size(size))
+            .clicked()
+        {
             commands.push(Command::CancelDialog);
         }
     });

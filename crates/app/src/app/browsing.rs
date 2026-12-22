@@ -15,6 +15,8 @@ use winit::{
 };
 
 use super::App;
+use crate::language::tr;
+use crate::tf;
 use crate::{
     command::Command,
     convert::{self, ConvertSettings, Progress},
@@ -61,7 +63,7 @@ impl App {
             Command::Convert => {
                 let files = self.files_to_convert();
                 if self.conversion.is_some() {
-                    self.notify("Another conversion is still running".into());
+                    self.notify(tr("Another conversion is still running").into());
                 } else if !files.is_empty() {
                     self.dialog = Some(Dialog::Convert {
                         files,
@@ -72,7 +74,7 @@ impl App {
             Command::CancelConversion => {
                 if let Some(conversion) = self.conversion.take() {
                     conversion.cancelled.store(true, Ordering::Relaxed);
-                    self.notify("Conversion stopped".into());
+                    self.notify(tr("Conversion stopped").into());
                 }
             }
             Command::ToggleSlideshow => self.toggle_slideshow(),
@@ -176,7 +178,7 @@ impl App {
                     cancelled,
                 });
             }
-            Err(error) => self.notify(format!("Can't convert: {error}")),
+            Err(error) => self.notify(tf!("Can't convert: {error}", error = error)),
         }
     }
 
@@ -191,7 +193,11 @@ impl App {
         self.conversion = None;
         let folder = files::stem(&progress.folder);
         if progress.failed.is_empty() {
-            self.notify(format!("{} saved in \"{folder}\"", progress.total));
+            self.notify(tf!(
+                "{count} saved in {folder}",
+                count = progress.total,
+                folder = folder
+            ));
         } else {
             self.dialog = Some(Dialog::ConvertFailures {
                 saved: progress.total - progress.failed.len(),

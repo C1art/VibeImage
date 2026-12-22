@@ -16,6 +16,8 @@ use library::{Library, LibraryError};
 use pixels::{PixelBuffer, QuarterTurn, Size};
 use update::Update;
 
+use crate::language::tr;
+use crate::tf;
 use crate::{
     editor::{Close, EditorSource, ExportSettings},
     loader::LoadedImage,
@@ -79,7 +81,7 @@ pub fn update_library(change: impl FnOnce(&mut Library)) -> FileResult {
     };
     match update() {
         Ok(library) => FileResult::LibraryChanged(library),
-        Err(error) => FileResult::Notice(format!("Can't save the settings: {error}")),
+        Err(error) => FileResult::Notice(tf!("Can't save the settings: {error}", error = error)),
     }
 }
 
@@ -95,21 +97,21 @@ pub fn save_orientation(path: PathBuf, change: Reorientation, policy: LossPolicy
             change,
             losses,
         },
-        Err(error) => FileResult::Notice(format!("Can't save the rotation: {error}")),
+        Err(error) => FileResult::Notice(tf!("Can't save the rotation: {error}", error = error)),
     }
 }
 
 pub fn rename(from: PathBuf, name: &str) -> FileResult {
     match try_rename(&from, name) {
         Ok(to) => FileResult::Renamed { from, to },
-        Err(reason) => FileResult::Notice(format!("Can't rename: {reason}")),
+        Err(reason) => FileResult::Notice(tf!("Can't rename: {reason}", reason = reason)),
     }
 }
 
 fn try_rename(from: &Path, name: &str) -> Result<PathBuf, String> {
     let name = name.trim();
     if name.is_empty() || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
-        return Err("the name is empty or contains characters that aren't allowed".into());
+        return Err(tr("the name is empty or contains characters that aren't allowed").into());
     }
     let to = from.with_file_name(name);
     // Changing only upper and lower case refers to the same file on Windows.
@@ -117,7 +119,7 @@ fn try_rename(from: &Path, name: &str) -> Result<PathBuf, String> {
         .file_name()
         .is_some_and(|old| old.to_string_lossy().to_lowercase() == name.to_lowercase());
     if !same_file && to.exists() {
-        return Err(format!("{name} already exists"));
+        return Err(tf!("{name} already exists", name = name));
     }
     fs::rename(from, &to).map_err(|error| error.to_string())?;
     Ok(to)
@@ -126,7 +128,7 @@ fn try_rename(from: &Path, name: &str) -> Result<PathBuf, String> {
 pub fn delete(path: PathBuf) -> FileResult {
     match platform::move_to_recycle_bin(&path) {
         Ok(()) => FileResult::Deleted(path),
-        Err(reason) => FileResult::Notice(format!("Can't delete: {reason}")),
+        Err(reason) => FileResult::Notice(tf!("Can't delete: {reason}", reason = reason)),
     }
 }
 
@@ -147,13 +149,13 @@ pub fn print(path: &Path, change: Reorientation) -> Option<FileResult> {
     };
     print()
         .err()
-        .map(|reason| FileResult::Notice(format!("Can't print: {reason}")))
+        .map(|reason| FileResult::Notice(tf!("Can't print: {reason}", reason = reason)))
 }
 
 pub fn show_in_folder(path: &Path) -> Option<FileResult> {
     platform::show_in_folder(path)
         .err()
-        .map(|reason| FileResult::Notice(format!("Can't show the file: {reason}")))
+        .map(|reason| FileResult::Notice(tf!("Can't show the file: {reason}", reason = reason)))
 }
 
 pub fn copy_image(path: &Path, change: Reorientation) -> FileResult {
@@ -175,16 +177,16 @@ pub fn copy_pixels(image: PixelBuffer) -> Result<(), String> {
 
 pub fn copy_notice(copied: Result<(), String>) -> FileResult {
     FileResult::Notice(match copied {
-        Ok(()) => "Image copied".into(),
-        Err(reason) => format!("Can't copy the image: {reason}"),
+        Ok(()) => tr("Image copied").into(),
+        Err(reason) => tf!("Can't copy the image: {reason}", reason = reason),
     })
 }
 
 pub fn copy_path(path: &Path) -> FileResult {
     let text = path.to_string_lossy().into_owned();
     FileResult::Notice(match with_clipboard(|clipboard| clipboard.set_text(text)) {
-        Ok(()) => "Path copied".into(),
-        Err(reason) => format!("Can't copy the path: {reason}"),
+        Ok(()) => tr("Path copied").into(),
+        Err(reason) => tf!("Can't copy the path: {reason}", reason = reason),
     })
 }
 
@@ -203,7 +205,7 @@ pub fn paste() -> FileResult {
         })
         .filter(|image| !image.size().is_empty())
         .map_or_else(
-            || FileResult::Notice("There is no image to paste".into()),
+            || FileResult::Notice(tr("There is no image to paste").into()),
             FileResult::Pasted,
         )
 }
@@ -224,7 +226,7 @@ pub fn open_project(path: PathBuf) -> FileResult {
             project_path: Some(path),
             metadata: Metadata::default(),
         })),
-        Err(reason) => FileResult::Notice(format!("Can't open the project: {reason}")),
+        Err(reason) => FileResult::Notice(tf!("Can't open the project: {reason}", reason = reason)),
     }
 }
 
@@ -254,7 +256,7 @@ pub fn open_in_editor(
                 metadata,
             }))
         }
-        Err(error) => FileResult::Notice(format!("Can't edit this image: {error}")),
+        Err(error) => FileResult::Notice(tf!("Can't edit this image: {error}", error = error)),
     }
 }
 
@@ -264,7 +266,7 @@ pub fn open_layer(path: &Path) -> FileResult {
             name: stem(path),
             image: Arc::new(image.pixels),
         },
-        Err(error) => FileResult::Notice(format!("Can't add this image: {error}")),
+        Err(error) => FileResult::Notice(tf!("Can't add this image: {error}", error = error)),
     }
 }
 
@@ -277,7 +279,7 @@ pub fn save_project(
 ) -> Option<FileResult> {
     let path = path.or_else(|| {
         let name = format!("{name}.{PROJECT_EXTENSION}");
-        platform::choose_save_path(&name, "VibeImage project", &[PROJECT_EXTENSION])
+        platform::choose_save_path(&name, tr("VibeImage project"), &[PROJECT_EXTENSION])
     })?;
     let saved = document::write_project(&document)
         .map_err(|error| error.to_string())
@@ -293,7 +295,7 @@ pub fn save_project(
             document: Box::new(document),
             close,
         },
-        Err(reason) => FileResult::Notice(format!("Can't save the project: {reason}")),
+        Err(reason) => FileResult::Notice(tf!("Can't save the project: {reason}", reason = reason)),
     })
 }
 
@@ -305,7 +307,7 @@ pub fn export(
 ) -> Option<FileResult> {
     let extensions = settings.format.extensions();
     // Suggests a new name, so that the original isn't replaced by accident.
-    let name = format!("{name} edited.{}", extensions.first()?);
+    let name = format!("{name} {}.{}", tr("edited"), extensions.first()?);
     let path = platform::choose_save_path(&name, settings.format.name(), extensions)?;
     let options = EncodeOptions {
         quality: settings.quality,
@@ -325,8 +327,12 @@ pub fn export(
         });
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     Some(FileResult::Notice(match saved {
-        Ok(()) => format!("Exported {name}"),
-        Err(reason) => format!("Can't export {name}: {reason}"),
+        Ok(()) => tf!("Exported {name}", name = name),
+        Err(reason) => tf!(
+            "Can't export {name}: {reason}",
+            name = name,
+            reason = reason
+        ),
     }))
 }
 
@@ -346,7 +352,7 @@ pub fn merge(document: Box<Document>, ids: Vec<LayerId>) -> FileResult {
             ids,
             image: Arc::new(image),
         },
-        Err(error) => FileResult::Notice(format!("Can't merge the layers: {error}")),
+        Err(error) => FileResult::Notice(tf!("Can't merge the layers: {error}", error = error)),
     }
 }
 
@@ -368,7 +374,7 @@ fn with_clipboard<T>(
         if slot.is_none() {
             *slot = Some(Clipboard::new().map_err(|error| error.to_string())?);
         }
-        let clipboard = slot.as_mut().ok_or("the clipboard is unavailable")?;
+        let clipboard = slot.as_mut().ok_or(tr("the clipboard is unavailable"))?;
         action(clipboard).map_err(|error| error.to_string())
     })
 }

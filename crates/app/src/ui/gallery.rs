@@ -5,6 +5,8 @@ use std::{collections::BTreeSet, path::Path};
 use egui::{Align, Align2, Color32, Layout, Rect, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 
+use crate::language::tr;
+use crate::tf;
 use crate::{command::Command, folder::Folder, thumbnails::Thumbnails};
 
 pub const STRIP_HEIGHT: f32 = 84.0;
@@ -66,22 +68,30 @@ pub(super) fn show(
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add_space(4.0);
                 match gallery.selected.len() {
-                    0 => ui.label(format!("{} images", folder.len())),
-                    count => ui.label(format!("{count} of {} selected", folder.len())),
+                    0 => ui.label(tf!("{count} images", count = folder.len())),
+                    count => ui.label(tf!(
+                        "{count} of {total} selected",
+                        count = count,
+                        total = folder.len()
+                    )),
                 };
                 if gallery.selected.is_empty() {
-                    ui.weak("Ctrl+click or Space selects");
-                } else if ui.button("Clear").clicked() {
+                    ui.weak(tr("Ctrl+click or Space selects"));
+                } else if ui.button(tr("Clear")).clicked() {
                     gallery.selected.clear();
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button(icon::X).on_hover_text("Close (Esc)").clicked() {
+                    if ui
+                        .button(icon::X)
+                        .on_hover_text(tr("Close (Esc)"))
+                        .clicked()
+                    {
                         commands.push(Command::ToggleGallery);
                     }
-                    let convert = egui::Button::new(format!("{} Convert", icon::SWAP));
+                    let convert = egui::Button::new(format!("{} {}", icon::SWAP, tr("Convert")));
                     if ui
                         .add_enabled(folder.len() > 0, convert)
-                        .on_hover_text("Convert or resize the selected images, or all of them")
+                        .on_hover_text(tr("Convert or resize the selected images, or all of them"))
                         .clicked()
                     {
                         commands.push(Command::Convert);
@@ -91,7 +101,7 @@ pub(super) fn show(
         });
     egui::CentralPanel::default().show(ui, |ui| {
         if folder.len() == 0 {
-            ui.centered_and_justified(|ui| ui.weak("There are no images in this folder"));
+            ui.centered_and_justified(|ui| ui.weak(tr("There are no images in this folder")));
             return;
         }
         gallery.columns = ((ui.available_width() / CELL.x) as usize).max(1);

@@ -7,6 +7,8 @@ use document::{Document, LayerContent};
 use pixels::{PixelBuffer, Rgba8, Size};
 
 use super::App;
+use crate::language::tr;
+use crate::tf;
 use crate::{
     editor::{Close, Editor, EditorAction, EditorSource},
     files,
@@ -26,13 +28,13 @@ impl App {
         let mut document = Document::new(size);
         if !transparent {
             let Ok(white) = PixelBuffer::filled(size, Rgba8([255; 4])) else {
-                self.notify("This canvas is too large".into());
+                self.notify(tr("This canvas is too large").into());
                 return;
             };
-            document.add_layer("Background", LayerContent::Image(Arc::new(white)));
+            document.add_layer(tr("Background"), LayerContent::Image(Arc::new(white)));
         }
         self.start_editor(EditorSource {
-            name: "Untitled".into(),
+            name: tr("Untitled").into(),
             document,
             project_path: None,
             metadata: Metadata::default(),
@@ -49,7 +51,7 @@ impl App {
             .as_ref()
             .is_some_and(Editor::has_unsaved_changes)
         {
-            self.notify("Save or close the current project first".into());
+            self.notify(tr("Save or close the current project first").into());
             return;
         }
         let proxy = self.proxy.clone();
@@ -64,7 +66,7 @@ impl App {
                 self.set_fullscreen(false);
                 self.update_title();
             }
-            Err(error) => self.notify(format!("Can't start the editor: {error}")),
+            Err(error) => self.notify(tf!("Can't start the editor: {error}", error = error)),
         }
     }
 
@@ -134,7 +136,7 @@ impl App {
         match close.filter(|_| !editor.has_unsaved_changes()) {
             Some(close) => self.close_editor(close),
             None => {
-                self.notify("Project saved".into());
+                self.notify(tr("Project saved").into());
                 self.update_title();
             }
         }

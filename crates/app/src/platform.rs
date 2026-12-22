@@ -9,7 +9,10 @@ mod system {
     use std::{os::windows::process::CommandExt, process::Command};
 
     use windows::{
-        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        Win32::{
+            Globalization::GetUserDefaultLocaleName,
+            UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        },
         core::{HSTRING, w},
     };
     use winit::{
@@ -55,6 +58,15 @@ mod system {
             .spawn()
             .map(drop)
             .map_err(|error| error.to_string())
+    }
+
+    /// A tag such as `en-US`.
+    pub fn language() -> String {
+        let mut name = [0; 85];
+        // SAFETY: The function gets the buffer together with its length.
+        let length = unsafe { GetUserDefaultLocaleName(&mut name) };
+        let length = usize::try_from(length).unwrap_or(0).saturating_sub(1);
+        String::from_utf16_lossy(&name[..length.min(name.len())])
     }
 
     /// Opens the system's print dialog for an image file.
@@ -108,6 +120,10 @@ mod system {
         Err("only available on Windows".into())
     }
 
+    pub fn language() -> String {
+        std::env::var("LANG").unwrap_or_default()
+    }
+
     pub fn print(_: &Path) -> Result<(), String> {
         Err("only available on Windows".into())
     }
@@ -122,6 +138,6 @@ mod system {
 }
 
 pub use system::{
-    choose_save_path, move_to_recycle_bin, pick_image, print, run_installer, show_in_folder,
-    with_icon,
+    choose_save_path, language, move_to_recycle_bin, pick_image, print, run_installer,
+    show_in_folder, with_icon,
 };

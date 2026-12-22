@@ -7,6 +7,7 @@ mod editor;
 mod files;
 mod folder;
 mod gpu;
+mod language;
 mod loader;
 mod platform;
 mod player;

@@ -10,6 +10,8 @@ use library::RecentFiles;
 use pixels::Size;
 use winit::{event::WindowEvent, window::Window};
 
+use crate::language::tr;
+use crate::tf;
 use crate::{
     command::Command,
     folder::Folder,
@@ -210,21 +212,21 @@ pub fn show(
             .show(ui, |ui| {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     if let Some(version) = status.update {
-                        let update = format!("{} Update", icon::DOWNLOAD_SIMPLE);
-                        let hint = format!("VibeImage {version} is available");
+                        let update = format!("{} {}", icon::DOWNLOAD_SIMPLE, tr("Update"));
+                        let hint = tf!("VibeImage {version} is available", version = version);
                         let update = egui::Button::new(update).selected(true);
                         if ui.add(update).on_hover_text(hint).clicked() {
                             commands.push(Command::ShowUpdate);
                         }
                     }
-                    let open = "Open (Ctrl+O)";
+                    let open = tr("Open (Ctrl+O)");
                     button(commands, ui, icon::FOLDER_OPEN, open, false, Command::Open);
                     if status.folder.len() > 0 {
                         button(
                             commands,
                             ui,
                             icon::SQUARES_FOUR,
-                            "All images in the folder (G)",
+                            tr("All images in the folder (G)"),
                             gallery.is_some(),
                             Command::ToggleGallery,
                         );
@@ -232,7 +234,7 @@ pub fn show(
                     if let (Some(image), None) = (&status.image, &gallery) {
                         show_bar(ui, image, status.show_info, commands);
                     } else {
-                        let new = "New canvas (Ctrl+N)";
+                        let new = tr("New canvas (Ctrl+N)");
                         button(
                             commands,
                             ui,
@@ -300,7 +302,7 @@ fn show_conversion(ui: &Ui, (done, total): (usize, usize), commands: &mut Vec<Co
                             .desired_width(180.0)
                             .text(text),
                     );
-                    if ui.button("Stop").clicked() {
+                    if ui.button(tr("Stop")).clicked() {
                         commands.push(Command::CancelConversion);
                     }
                 });
@@ -328,7 +330,8 @@ fn show_recent(ui: &mut Ui, recent: &RecentFiles, commands: &mut Vec<Command>) {
         }
     }
     ui.add_space(8.0);
-    let clear = egui::Button::new(RichText::new("Clear list").weak()).frame_when_inactive(false);
+    let clear =
+        egui::Button::new(RichText::new(tr("Clear list")).weak()).frame_when_inactive(false);
     if ui.add(clear).clicked() {
         commands.push(Command::ClearRecent);
     }
@@ -339,7 +342,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
         commands,
         ui,
         icon::CARET_LEFT,
-        "Previous (Left)",
+        tr("Previous (Left)"),
         false,
         Command::Previous,
     );
@@ -347,7 +350,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
         commands,
         ui,
         icon::CARET_RIGHT,
-        "Next (Right)",
+        tr("Next (Right)"),
         false,
         Command::Next,
     );
@@ -356,7 +359,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
         commands,
         ui,
         icon::ARROW_COUNTER_CLOCKWISE,
-        "Rotate left (Shift+R)",
+        tr("Rotate left (Shift+R)"),
         false,
         Command::RotateCounterclockwise,
     );
@@ -364,7 +367,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
         commands,
         ui,
         icon::ARROW_CLOCKWISE,
-        "Rotate right (R)",
+        tr("Rotate right (R)"),
         false,
         Command::RotateClockwise,
     );
@@ -372,7 +375,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
         commands,
         ui,
         icon::FLIP_HORIZONTAL,
-        "Flip horizontally (H)",
+        tr("Flip horizontally (H)"),
         false,
         Command::FlipHorizontally,
     );
@@ -380,15 +383,16 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
         commands,
         ui,
         icon::FLIP_VERTICAL,
-        "Flip vertically (V)",
+        tr("Flip vertically (V)"),
         false,
         Command::FlipVertically,
     );
     if image.is_file && image.is_reoriented {
-        let save = egui::Button::new(format!("{} Save rotation", icon::FLOPPY_DISK)).selected(true);
+        let save = egui::Button::new(format!("{} {}", icon::FLOPPY_DISK, tr("Save rotation")))
+            .selected(true);
         if ui
             .add(save)
-            .on_hover_text("Save to the file (Ctrl+S)")
+            .on_hover_text(tr("Save to the file (Ctrl+S)"))
             .clicked()
         {
             commands.push(Command::SaveOrientation);
@@ -397,18 +401,18 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
     if let Some(paused) = image.paused {
         ui.separator();
         let (icon, hint) = if paused {
-            (icon::PLAY, "Play (Space)")
+            (icon::PLAY, tr("Play (Space)"))
         } else {
-            (icon::PAUSE, "Pause (Space)")
+            (icon::PAUSE, tr("Pause (Space)"))
         };
         button(commands, ui, icon, hint, false, Command::TogglePlayback);
     }
 
     ui.separator();
-    let edit = egui::Button::new(format!("{} Edit", icon::PENCIL_SIMPLE));
+    let edit = egui::Button::new(format!("{} {}", icon::PENCIL_SIMPLE, tr("Edit")));
     if ui
         .add(edit)
-        .on_hover_text("Open in the editor (E)")
+        .on_hover_text(tr("Open in the editor (E)"))
         .clicked()
     {
         commands.push(Command::Edit);
@@ -420,7 +424,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
             commands,
             ui,
             icon::CORNERS_OUT,
-            "Fullscreen (F11)",
+            tr("Fullscreen (F11)"),
             false,
             Command::ToggleFullscreen,
         );
@@ -428,7 +432,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
             commands,
             ui,
             icon::INFO,
-            "Image details (I)",
+            tr("Image details (I)"),
             info_shown,
             Command::ToggleInfo,
         );
@@ -440,7 +444,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
             commands,
             ui,
             icon::PLUS,
-            "Zoom in (+)",
+            tr("Zoom in (+)"),
             false,
             Command::ZoomIn,
         );
@@ -456,7 +460,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
                     .frame(false)
                     .min_size([48.0, 30.0].into()),
             )
-            .on_hover_text("Switch between fit (0) and 100% (1)")
+            .on_hover_text(tr("Switch between fit (0) and 100% (1)"))
             .clicked()
         {
             commands.push(zoom_command);
@@ -465,7 +469,7 @@ fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &m
             commands,
             ui,
             icon::MINUS,
-            "Zoom out (-)",
+            tr("Zoom out (-)"),
             false,
             Command::ZoomOut,
         );
@@ -488,7 +492,7 @@ fn show_settings_button(ui: &mut Ui, commands: &mut Vec<Command>) {
         commands,
         ui,
         icon::GEAR_SIX,
-        "Settings (Ctrl+,)",
+        tr("Settings (Ctrl+,)"),
         false,
         Command::ShowSettings,
     );
@@ -507,20 +511,20 @@ fn show_menu(ui: &mut Ui, commands: &mut Vec<Command>) {
                 ui.close();
             }
         };
-        item(ui, "Copy image", "Ctrl+C", Command::CopyImage);
-        item(ui, "Copy path", "Ctrl+Shift+C", Command::CopyPath);
-        item(ui, "Paste image", "Ctrl+V", Command::Paste);
-        item(ui, "New canvas", "Ctrl+N", Command::NewCanvas);
+        item(ui, tr("Copy image"), "Ctrl+C", Command::CopyImage);
+        item(ui, tr("Copy path"), "Ctrl+Shift+C", Command::CopyPath);
+        item(ui, tr("Paste image"), "Ctrl+V", Command::Paste);
+        item(ui, tr("New canvas"), "Ctrl+N", Command::NewCanvas);
         ui.separator();
-        item(ui, "Show in Explorer", "Ctrl+E", Command::ShowInFolder);
-        item(ui, "Convert or resize", "", Command::Convert);
-        item(ui, "Print", "Ctrl+P", Command::Print);
+        item(ui, tr("Show in Explorer"), "Ctrl+E", Command::ShowInFolder);
+        item(ui, tr("Convert or resize"), "", Command::Convert);
+        item(ui, tr("Print"), "Ctrl+P", Command::Print);
         ui.separator();
-        item(ui, "Filmstrip", "T", Command::ToggleFilmstrip);
-        item(ui, "Slideshow", "F5", Command::ToggleSlideshow);
+        item(ui, tr("Filmstrip"), "T", Command::ToggleFilmstrip);
+        item(ui, tr("Slideshow"), "F5", Command::ToggleSlideshow);
         ui.separator();
-        item(ui, "Rename", "F2", Command::Rename);
-        item(ui, "Delete", "Del", Command::Delete);
+        item(ui, tr("Rename"), "F2", Command::Rename);
+        item(ui, tr("Delete"), tr("Del"), Command::Delete);
     });
 }
 
@@ -540,7 +544,7 @@ fn button(
 }
 
 fn show_info(context: &Context, image: &ImageStatus<'_>) {
-    egui::Window::new("Image details")
+    egui::Window::new(tr("Image details"))
         .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
         .collapsible(false)
         .resizable(false)
@@ -554,13 +558,13 @@ fn show_info(context: &Context, image: &ImageStatus<'_>) {
                     let megapixels = f64::from(width) * f64::from(height) / 1e6;
                     row(
                         ui,
-                        "Size",
+                        tr("Size"),
                         &format!("{width} × {height} ({megapixels:.1} MP)"),
                     );
-                    row(ui, "Format", image.format.name());
-                    row(ui, "File size", &readable_bytes(image.file_size));
+                    row(ui, tr("Format"), image.format.name());
+                    row(ui, tr("File size"), &readable_bytes(image.file_size));
                     if let Some(folder) = image.path.parent().filter(|p| p.is_absolute()) {
-                        row(ui, "Folder", &folder.to_string_lossy());
+                        row(ui, tr("Folder"), &folder.to_string_lossy());
                     }
                     for entry in image.details {
                         row(ui, entry.label, &entry.value);
@@ -578,7 +582,7 @@ fn row(ui: &mut Ui, label: &str, value: &str) {
 fn readable_bytes(bytes: u64) -> String {
     let bytes = bytes as f64;
     match bytes {
-        ..1e3 => format!("{bytes} bytes"),
+        ..1e3 => tf!("{bytes} bytes", bytes = bytes),
         ..1e6 => format!("{:.0} KB", bytes / 1e3),
         ..1e9 => format!("{:.1} MB", bytes / 1e6),
         _ => format!("{:.2} GB", bytes / 1e9),

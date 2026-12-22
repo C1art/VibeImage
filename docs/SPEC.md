@@ -29,7 +29,7 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Rename
 - [x] Delete to the Recycle Bin, show in Explorer (not tried on Windows)
 - [x] Recent files
-- [x] Settings: theme, mouse wheel, filmstrip, update check
+- [x] Settings: theme, language, mouse wheel, filmstrip, update check
 
 ## Editor
 
@@ -52,6 +52,7 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 
 ## App and release
 
+- [x] English, German, Spanish and French, following Windows or chosen in the settings (translations not reviewed by native speakers)
 - [x] Startup benchmark (no Windows results yet)
 - [x] Windows CI: format, lint and tests on every code push to `dev`
 - [x] App icon and version info
