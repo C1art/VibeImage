@@ -2,11 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-use winit::window::WindowAttributes;
+use winit::window::{Window, WindowAttributes};
 
 #[cfg(windows)]
 mod system {
-    use std::{os::windows::process::CommandExt, process::Command};
+    use std::{
+        num::NonZeroIsize,
+        os::windows::process::CommandExt,
+        process::Command,
+        sync::atomic::{AtomicIsize, Ordering},
+    };
 
     use windows::{
         Win32::{
@@ -18,10 +23,53 @@ mod system {
     use winit::{
         dpi::PhysicalSize,
         platform::windows::{IconExtWindows, WindowAttributesExtWindows},
+        raw_window_handle::{
+            DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
+            Win32WindowHandle, WindowHandle,
+        },
         window::Icon,
     };
 
-    use super::{Path, PathBuf, WindowAttributes};
+    use super::{Path, PathBuf, Window, WindowAttributes};
+
+    static OWNER: AtomicIsize = AtomicIsize::new(0);
+
+    /// The window that file dialogs belong to, or else they could end up behind it.
+    struct Owner;
+
+    impl HasWindowHandle for Owner {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            let window =
+                NonZeroIsize::new(OWNER.load(Ordering::Relaxed)).ok_or(HandleError::Unavailable)?;
+            let raw = RawWindowHandle::Win32(Win32WindowHandle::new(window));
+            // SAFETY: Windows checks window handles on every use, so one that is no longer valid
+            // makes the dialog fail instead of touching anything else.
+            Ok(unsafe { WindowHandle::borrow_raw(raw) })
+        }
+    }
+
+    impl HasDisplayHandle for Owner {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            Ok(DisplayHandle::windows())
+        }
+    }
+
+    pub fn set_dialog_owner(window: &Window) {
+        if let Ok(handle) = window.window_handle()
+            && let RawWindowHandle::Win32(handle) = handle.as_raw()
+        {
+            OWNER.store(handle.hwnd.get(), Ordering::Relaxed);
+        }
+    }
+
+    /// For problems that keep the app from starting; there is no console to print them to.
+    pub fn show_error(text: &str) {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("VibeImage")
+            .set_description(text)
+            .show();
+    }
 
     pub fn pick_image() -> Option<PathBuf> {
         let mut extensions: Vec<&str> = codec::Format::ALL
@@ -31,6 +79,7 @@ mod system {
             .collect();
         extensions.push(document::PROJECT_EXTENSION);
         rfd::FileDialog::new()
+            .set_parent(&Owner)
             .add_filter("Images", &extensions)
             .add_filter("All files", &["*"])
             .pick_file()
@@ -38,6 +87,7 @@ mod system {
 
     pub fn choose_save_path(name: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
         rfd::FileDialog::new()
+            .set_parent(&Owner)
             .add_filter(kind, extensions)
             .set_file_name(name)
             .save_file()
@@ -99,7 +149,7 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
-    use super::{Path, PathBuf, WindowAttributes};
+    use super::{Path, PathBuf, Window, WindowAttributes};
 
     /// Answers every file dialog, because there are none here.
     const DIALOG_ANSWER: &str = "VIBEIMAGE_DIALOG_PATH";
@@ -115,6 +165,10 @@ mod system {
     pub fn with_icon(attributes: WindowAttributes) -> WindowAttributes {
         attributes
     }
+
+    pub fn set_dialog_owner(_: &Window) {}
+
+    pub fn show_error(_: &str) {}
 
     pub fn run_installer(_: &Path) -> Result<(), String> {
         Err("only available on Windows".into())
@@ -139,5 +193,5 @@ mod system {
 
 pub use system::{
     choose_save_path, language, move_to_recycle_bin, pick_image, print, run_installer,
-    show_in_folder, with_icon,
+    set_dialog_owner, show_error, show_in_folder, with_icon,
 };

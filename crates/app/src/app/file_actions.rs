@@ -170,11 +170,15 @@ impl App {
             FileResult::Notice(text) => self.notify(text),
             FileResult::OrientationSaved(path) => {
                 self.notify(tr("Rotation saved").into());
-                self.preloaded.remove(&path);
-                self.thumbnails.forget(&path);
-                if self.is_current(&path) {
-                    self.requested = Some(path.clone());
-                    self.loader.load(&path);
+                self.on_file_changed(&path);
+            }
+            FileResult::Exported(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.notify(tf!("Exported {name}", name = name));
+                self.on_file_changed(&path);
+                // It may be a new image in the folder being viewed.
+                if let Some(current) = &self.requested {
+                    self.loader.list_folder(current);
                 }
             }
             FileResult::OrientationWouldLose {
@@ -190,7 +194,13 @@ impl App {
             }
             FileResult::Renamed { from, to } => {
                 self.preloaded.remove(&from);
-                if self.is_current(&from) {
+                let is_current = self.is_current(&from);
+                let renamed = to.clone();
+                self.change_library(move |library| {
+                    library.recent.remove(&from);
+                    library.recent.add(&renamed);
+                });
+                if is_current {
                     self.requested = Some(to.clone());
                     if let Some(shown) = &mut self.shown {
                         shown.path.clone_from(&to);
@@ -232,10 +242,11 @@ impl App {
             FileResult::EditorReady(source) => self.start_editor(*source),
             FileResult::LayerReady { name, image } => self.add_to_editor(&name, image),
             FileResult::ProjectSaved {
+                session,
                 path,
                 document,
                 close,
-            } => self.on_project_saved(path, *document, close),
+            } => self.on_project_saved(session, path, *document, close),
             FileResult::Merged { before, ids, image } => {
                 if let Some(editor) = &mut self.editor {
                     editor.finish_merge(&before, &ids, image);
@@ -248,10 +259,24 @@ impl App {
         }
     }
 
+    fn on_file_changed(&mut self, path: &Path) {
+        self.preloaded.remove(path);
+        self.thumbnails.forget(path);
+        if self.is_current(path) {
+            self.loader.load(path);
+        }
+    }
+
+    pub(super) fn forget_recent(&self, path: &Path) {
+        let path = path.to_owned();
+        self.change_library(move |library| library.recent.remove(&path));
+    }
+
     fn on_deleted(&mut self, path: &Path) {
         self.notify(tr("Moved to the Recycle Bin").into());
         let neighbor = self.folder.neighbor(path, 1).map(ToOwned::to_owned);
         self.preloaded.remove(path);
+        self.forget_recent(path);
         let was_current = self.is_current(path);
         self.folder.remove(path);
         if !was_current {

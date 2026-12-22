@@ -231,14 +231,14 @@ fn buttons(ui: &mut Ui, confirm: &str, commands: &mut Vec<Command>) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let size = [96.0, 30.0].into();
         let confirm = egui::Button::new(confirm).min_size(size).selected(true);
-        if ui.add(confirm).clicked() || ui.input(|input| input.key_pressed(Key::Enter)) {
-            commands.push(Command::ConfirmDialog);
-        }
-        if ui
-            .add(egui::Button::new(tr("Cancel")).min_size(size))
-            .clicked()
-        {
+        let is_confirmed =
+            ui.add(confirm).clicked() || ui.input(|input| input.key_pressed(Key::Enter));
+        let cancel = egui::Button::new(tr("Cancel")).min_size(size);
+        // Enter also presses a button that was reached with Tab.
+        if ui.add(cancel).clicked() {
             commands.push(Command::CancelDialog);
+        } else if is_confirmed {
+            commands.push(Command::ConfirmDialog);
         }
     });
 }

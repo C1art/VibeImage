@@ -1,5 +1,6 @@
 use crate::language::tr;
 use codec::Format;
+use document::Document;
 use egui::{Context, Ui};
 use pixels::Size;
 
@@ -68,8 +69,15 @@ impl Editor {
         if response.should_close() {
             answer.get_or_insert(Answer::Cancel);
         }
+        let is_too_large = match dialog {
+            EditorDialog::ResizeImage { size, .. } | EditorDialog::ResizeCanvas { size } => {
+                !Document::allows(size)
+            }
+            _ => false,
+        };
         match answer {
             None => self.dialog = Some(dialog),
+            Some(Answer::Confirm) if is_too_large => self.dialog = Some(dialog),
             Some(answer) => self.answer(&dialog, answer, actions),
         }
     }
@@ -192,6 +200,9 @@ fn size_fields(ui: &mut Ui, size: &mut Size, aspect: Option<Size>) {
             }
         }
     });
+    if !Document::allows(*size) {
+        ui.colored_label(ui.visuals().error_fg_color, tr("This canvas is too large"));
+    }
 }
 
 fn buttons(ui: &mut Ui, confirm: &str, alternative: Option<&str>, answer: &mut Option<Answer>) {

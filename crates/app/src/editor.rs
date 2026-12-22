@@ -284,6 +284,8 @@ impl Editor {
 
     fn edit<T>(&mut self, change: impl FnOnce(&mut Document) -> T) -> T {
         self.revision += 1;
+        // A stroke or drag in progress would otherwise go on in what is now something else.
+        self.drag = None;
         self.history.edit(change)
     }
 
@@ -311,7 +313,6 @@ impl Editor {
     }
 
     fn undo(&mut self) {
-        self.drag = None;
         if self.history.undo() {
             self.after_history_change();
         }
@@ -325,6 +326,7 @@ impl Editor {
 
     fn after_history_change(&mut self) {
         self.revision += 1;
+        self.drag = None;
         let is_gone = self
             .selected
             .is_some_and(|id| self.document().layer(id).is_none());

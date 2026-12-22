@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use codec::MetadataEntry;
+use codec::{CodecError, MetadataEntry};
 use library::{Library, ThemeChoice, WheelAction};
 use pixels::Rgba8;
 use render::{Checkerboard, ImageView, Sampling};
@@ -64,10 +64,21 @@ struct Shown {
     view: View,
 }
 
+/// An image next to the current one.
+enum Preloaded {
+    /// Dropping the token cancels loading that hasn't started yet.
+    Waiting {
+        _token: Arc<()>,
+    },
+    Ready(LoadedImage),
+}
+
 #[derive(Default)]
 struct Pointer {
     position: Point,
     dragging: bool,
+    /// Scrolling that wasn't enough for a whole step yet; touchpads report tiny ones.
+    scrolled: f32,
     last_click: Option<(Instant, Point)>,
 }
 
@@ -83,7 +94,7 @@ pub struct App {
     /// What the user asked to see; `shown` follows once it has loaded.
     requested: Option<PathBuf>,
     shown: Option<Shown>,
-    preloaded: HashMap<PathBuf, Option<LoadedImage>>,
+    preloaded: HashMap<PathBuf, Preloaded>,
     folder: Folder,
     thumbnails: Thumbnails,
     /// Open while the user looks at the whole folder.
@@ -96,6 +107,8 @@ pub struct App {
     notice: Option<(String, Instant)>,
     dialog: Option<Dialog>,
     editor: Option<Editor>,
+    /// Tells editors apart, as results can arrive after theirs was closed.
+    editor_session: u64,
     /// Set once the user has decided to close the window from within the editor.
     quitting: bool,
     /// A project that was read before the graphics device was ready.
@@ -147,6 +160,7 @@ impl App {
             notice: None,
             dialog: None,
             editor: None,
+            editor_session: 0,
             quitting: false,
             waiting_project: None,
             update: UpdateState::default(),
@@ -160,8 +174,20 @@ impl App {
         })
     }
 
-    pub fn into_result(self) -> Result<(), GpuError> {
-        self.failure.map_or(Ok(()), Err)
+    /// Hides the window and completes whatever is still being written.
+    pub fn finish(mut self) -> Result<(), GpuError> {
+        self.interface = None;
+        self.editor = None;
+        self.surface = None;
+        self.window = None;
+        if let Some(error) = self.failure {
+            return Err(error);
+        }
+        if let Some(conversion) = self.conversion {
+            conversion.finish();
+        }
+        self.loader.finish();
+        Ok(())
     }
 
     fn open(&mut self, path: PathBuf) {
@@ -170,11 +196,13 @@ impl App {
                 .run_file_job(move || Some(files::open_project(path)));
             return;
         }
+        self.gallery = None;
         self.requested = Some(path.clone());
         match self.preloaded.remove(&path) {
-            Some(Some(image)) => self.show(path, image, true),
-            // Already being loaded in the background.
-            Some(None) => {}
+            Some(Preloaded::Ready(image)) => self.show(path, image, true),
+            Some(waiting) => {
+                self.preloaded.insert(path, waiting);
+            }
             None => self.loader.load(&path),
         }
     }
@@ -200,7 +228,8 @@ impl App {
         if let Some(replaced) = replaced.filter(|replaced| replaced.is_file)
             && !self.is_shown(&replaced.path)
         {
-            self.preloaded.insert(replaced.path, Some(replaced.image));
+            self.preloaded
+                .insert(replaced.path, Preloaded::Ready(replaced.image));
         }
         self.message = None;
         self.preload_neighbors();
@@ -265,11 +294,14 @@ impl App {
             .filter_map(|step| self.folder.neighbor(&shown.path, step))
             .map(Path::to_owned)
             .collect();
-        self.preloaded.retain(|path, _| neighbors.contains(path));
+        self.preloaded
+            .retain(|path, _| neighbors.contains(path) || self.requested.as_ref() == Some(path));
         for path in neighbors {
             if !self.preloaded.contains_key(&path) {
-                self.loader.preload(&path);
-                self.preloaded.insert(path, None);
+                let token = Arc::new(());
+                self.loader.preload(&path, Arc::downgrade(&token));
+                self.preloaded
+                    .insert(path, Preloaded::Waiting { _token: token });
             }
         }
     }
@@ -281,6 +313,9 @@ impl App {
             .or(self.shown.as_ref().map(|shown| shown.path.as_path()));
         let neighbor = current.and_then(|path| self.folder.neighbor(path, step));
         if let Some(path) = neighbor.map(Path::to_owned) {
+            if self.slideshow.is_some() {
+                self.slideshow = Some(Instant::now() + browsing::SLIDE_DURATION);
+            }
             self.open(path);
         }
     }
@@ -362,7 +397,9 @@ impl App {
         let (Some(window), Some(gpu)) = (self.window.clone(), self.gpu.clone()) else {
             return;
         };
-        if let Some(shown) = &mut self.shown
+        if self.editor.is_none()
+            && self.gallery.is_none()
+            && let Some(shown) = &mut self.shown
             && let Some(player) = &mut shown.image.player
             && let Some(frame) = player.advance(Instant::now())
         {
@@ -583,8 +620,15 @@ impl App {
         let browses =
             (self.library.settings.wheel == WheelAction::Browse) != self.modifiers.control_key();
         if browses {
-            if steps != 0.0 {
-                self.browse(if steps > 0.0 { -1 } else { 1 });
+            let scrolled = &mut self.pointer.scrolled;
+            if *scrolled * steps < 0.0 {
+                *scrolled = 0.0;
+            }
+            *scrolled += steps;
+            if scrolled.abs() >= 1.0 {
+                let step = if *scrolled > 0.0 { -1 } else { 1 };
+                *scrolled = 0.0;
+                self.browse(step);
             }
         } else if let Some(shown) = &mut self.shown {
             shown
@@ -619,7 +663,10 @@ impl ApplicationHandler<AppEvent> for App {
             .with_min_inner_size(LogicalSize::new(640.0, 400.0))
             .with_visible(false);
         match event_loop.create_window(platform::with_icon(attributes)) {
-            Ok(window) => self.window = Some(Arc::new(window)),
+            Ok(window) => {
+                platform::set_dialog_owner(&window);
+                self.window = Some(Arc::new(window));
+            }
             Err(error) => self.fail(event_loop, GpuError::Surface(error.to_string())),
         }
     }
@@ -646,6 +693,11 @@ impl ApplicationHandler<AppEvent> for App {
                     match result {
                         Ok(image) => self.show(path, image, true),
                         Err(error) => {
+                            if let CodecError::Io(cause) = &error
+                                && cause.kind() == io::ErrorKind::NotFound
+                            {
+                                self.forget_recent(&path);
+                            }
                             let name = path.file_name().unwrap_or_default().to_string_lossy();
                             self.message = Some(tf!(
                                 "Can't open {name}: {error}",
@@ -659,13 +711,14 @@ impl ApplicationHandler<AppEvent> for App {
                         }
                     }
                 } else if let (Some(waiting), Ok(image)) = (self.preloaded.get_mut(&path), result) {
-                    *waiting = Some(image);
+                    *waiting = Preloaded::Ready(image);
                 } else {
                     // Failed or outdated; if the user goes there, it is loaded again.
                     self.preloaded.remove(&path);
                 }
             }
-            AppEvent::Editor(event) => {
+            AppEvent::Editor { session, .. } if session != self.editor_session => {}
+            AppEvent::Editor { event, .. } => {
                 if let Some(failure) = self
                     .editor
                     .as_mut()
@@ -741,7 +794,10 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::ThemeChanged(_) => self.apply_theme(),
             WindowEvent::DroppedFile(path) => self.open_or_add(path),
             WindowEvent::KeyboardInput { event, .. }
-                if event.state.is_pressed() && !interface_has_keyboard && self.dialog.is_none() =>
+                if event.state.is_pressed()
+                    && !interface_has_keyboard
+                    // The viewer's dialogs wait until the editor is closed.
+                    && (self.dialog.is_none() || self.editor.is_some()) =>
             {
                 if let Some(editor) = &mut self.editor {
                     if let Some(action) = editor.on_key(&event, self.modifiers) {
@@ -775,6 +831,7 @@ impl ApplicationHandler<AppEvent> for App {
         let animation = self
             .shown
             .as_ref()
+            .filter(|_| self.editor.is_none() && self.gallery.is_none())
             .and_then(|shown| shown.image.player.as_ref()?.next_wake());
         let notice = self.notice.as_ref().map(|(_, end)| *end);
         self.advance_slideshow();

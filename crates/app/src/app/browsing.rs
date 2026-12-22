@@ -6,6 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -26,15 +27,23 @@ use crate::{
     ui::{Dialog, Gallery},
 };
 
-const SLIDE_DURATION: Duration = Duration::from_secs(5);
+pub(super) const SLIDE_DURATION: Duration = Duration::from_secs(5);
 
 /// A running batch conversion.
 pub(super) struct Conversion {
     pub progress: Option<Progress>,
     cancelled: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
 }
 
 impl Conversion {
+    /// Stops after the images that are being written right now.
+    pub(super) fn finish(self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        // A panic there has already been reported.
+        let _ = self.thread.join();
+    }
+
     /// Done and total images.
     pub(super) fn state(&self) -> (usize, usize) {
         self.progress
@@ -127,11 +136,11 @@ impl App {
                 let cursor = gallery.cursor;
                 self.run(Command::OpenAt(cursor));
             }
-            Key::Named(NamedKey::Escape) | Key::Character("g") => self.toggle_gallery(),
-            Key::Character("a") if self.modifiers.control_key() => {
+            Key::Named(NamedKey::Escape) | Key::Character("g" | "G") => self.toggle_gallery(),
+            Key::Character("a" | "A") if self.modifiers.control_key() => {
                 gallery.selected = (0..count).collect();
             }
-            Key::Character("o") if self.modifiers.control_key() => self.run(Command::Open),
+            Key::Character("o" | "O") if self.modifiers.control_key() => self.run(Command::Open),
             _ => {}
         }
         self.request_redraw();
@@ -172,10 +181,11 @@ impl App {
             }
         };
         match convert::start(files, settings, Arc::clone(&cancelled), report) {
-            Ok(()) => {
+            Ok(thread) => {
                 self.conversion = Some(Conversion {
                     progress: None,
                     cancelled,
+                    thread,
                 });
             }
             Err(error) => self.notify(tf!("Can't convert: {error}", error = error)),
@@ -215,8 +225,9 @@ impl App {
     pub(super) fn advance_slideshow(&mut self) {
         if self.slideshow.is_some_and(|next| next <= Instant::now()) {
             self.slideshow = Some(Instant::now() + SLIDE_DURATION);
-            // A slow image gets its time once it is there.
-            if self.shown.as_ref().map(|shown| &shown.path) == self.requested.as_ref() {
+            // A slow image gets its time once it is there. One that can't be opened leaves a message.
+            let is_loaded = self.shown.as_ref().map(|shown| &shown.path) == self.requested.as_ref();
+            if is_loaded || self.message.is_some() {
                 self.browse(1);
             }
         }

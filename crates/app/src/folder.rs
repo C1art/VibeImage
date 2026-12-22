@@ -19,7 +19,7 @@ impl Folder {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         };
-        Self::list(parent, |found| same_name(found, path))
+        Self::list(parent, |found| is_same_file(found, path))
     }
 
     /// Lists the images in a folder.
@@ -49,11 +49,13 @@ impl Folder {
     }
 
     pub fn remove(&mut self, path: &Path) {
-        self.images.retain(|image| !same_name(image, path));
+        self.images.retain(|image| !is_same_file(image, path));
     }
 
     pub fn position(&self, path: &Path) -> Option<usize> {
-        self.images.iter().position(|image| same_name(image, path))
+        self.images
+            .iter()
+            .position(|image| is_same_file(image, path))
     }
 
     /// The image `step` places away, wrapping around at the ends.
@@ -61,12 +63,17 @@ impl Folder {
         let position = self.position(path)? as isize;
         let target = (position + step).rem_euclid(self.images.len() as isize) as usize;
         let neighbor = self.images.get(target)?;
-        (!same_name(neighbor, path)).then_some(neighbor)
+        (!is_same_file(neighbor, path)).then_some(neighbor)
     }
 }
 
-fn same_name(a: &Path, b: &Path) -> bool {
-    a.file_name() == b.file_name()
+/// Many folders hold files with equal names, such as `IMG_0001.jpg`, so the folder counts too.
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) {
+        a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+    } else {
+        a == b
+    }
 }
 
 fn name(path: &Path) -> String {
@@ -153,5 +160,6 @@ mod tests {
         assert_eq!(neighbor(1), Some(Path::new("b.png")));
         assert_eq!(neighbor(-1), Some(Path::new("c.png")));
         assert_eq!(neighbor(3), None);
+        assert_eq!(folder.neighbor(Path::new("other/a.png"), 1), None);
     }
 }

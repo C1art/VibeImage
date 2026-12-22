@@ -9,7 +9,7 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    thread,
+    thread::{self, JoinHandle},
 };
 
 use codec::{EncodeOptions, Format};
@@ -51,7 +51,7 @@ pub fn start(
     settings: ConvertSettings,
     cancelled: Arc<AtomicBool>,
     report: impl Fn(Progress) + Send + Sync + 'static,
-) -> io::Result<()> {
+) -> io::Result<JoinHandle<()>> {
     let folder = files
         .first()
         .and_then(|file| file.parent())
@@ -94,8 +94,7 @@ pub fn start(
                     scope.spawn(work);
                 }
             });
-        })?;
-    Ok(())
+        })
 }
 
 fn convert(

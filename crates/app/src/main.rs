@@ -26,11 +26,13 @@ fn main() -> ExitCode {
     let path = env::args_os()
         .nth(1)
         .filter(|path| !path.is_empty())
-        .map(PathBuf::from);
+        // Neighbors, recent files and Explorer all need the full path.
+        .map(|path| std::path::absolute(&path).unwrap_or_else(|_| path.into()));
     match run(started, path) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("VibeImage: {error}");
+            platform::show_error(&error.to_string());
             ExitCode::FAILURE
         }
     }
@@ -40,5 +42,5 @@ fn run(started: Instant, path: Option<PathBuf>) -> Result<(), Box<dyn std::error
     let event_loop = EventLoop::with_user_event().build()?;
     let mut app = App::new(started, path, event_loop.create_proxy())?;
     event_loop.run_app(&mut app)?;
-    app.into_result().map_err(Into::into)
+    app.finish().map_err(Into::into)
 }

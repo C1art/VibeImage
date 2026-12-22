@@ -33,6 +33,7 @@ pub enum FileResult {
     },
     Deleted(PathBuf),
     OrientationSaved(PathBuf),
+    Exported(PathBuf),
     OrientationWouldLose {
         path: PathBuf,
         change: Reorientation,
@@ -48,6 +49,8 @@ pub enum FileResult {
         image: Arc<PixelBuffer>,
     },
     ProjectSaved {
+        /// The editor that asked for it.
+        session: u64,
         path: PathBuf,
         document: Box<Document>,
         close: Option<Close>,
@@ -272,6 +275,7 @@ pub fn open_layer(path: &Path) -> FileResult {
 
 /// Asks for a path unless there is one already. `None` if the user cancels.
 pub fn save_project(
+    session: u64,
     path: Option<PathBuf>,
     name: &str,
     document: Document,
@@ -291,6 +295,7 @@ pub fn save_project(
         });
     Some(match saved {
         Ok(()) => FileResult::ProjectSaved {
+            session,
             path,
             document: Box::new(document),
             close,
@@ -326,14 +331,14 @@ pub fn export(
             codec::save_file(&path, &bytes, is_intact).map_err(|error| error.to_string())
         });
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    Some(FileResult::Notice(match saved {
-        Ok(()) => tf!("Exported {name}", name = name),
-        Err(reason) => tf!(
+    Some(match saved {
+        Err(reason) => FileResult::Notice(tf!(
             "Can't export {name}: {reason}",
             name = name,
             reason = reason
-        ),
-    }))
+        )),
+        Ok(()) => FileResult::Exported(path),
+    })
 }
 
 pub fn copy_document(document: &Document) -> FileResult {

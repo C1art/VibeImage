@@ -17,6 +17,18 @@ impl Editor {
         if modifiers.control_key() {
             return self.on_control_key(event, modifiers.shift_key());
         }
+        // Many keyboards have other letters where the brackets are.
+        match event.physical_key {
+            PhysicalKey::Code(KeyCode::BracketLeft) => {
+                self.scale_brush(1.0 / BRUSH_STEP);
+                return None;
+            }
+            PhysicalKey::Code(KeyCode::BracketRight) => {
+                self.scale_brush(BRUSH_STEP);
+                return None;
+            }
+            _ => {}
+        }
         match event.logical_key.as_ref() {
             Key::Named(NamedKey::Delete | NamedKey::Backspace) => self.delete(),
             Key::Named(NamedKey::Enter) if self.crop.is_some() => self.apply_crop(),
@@ -34,8 +46,6 @@ impl Editor {
             Key::Character("-") => self.view.zoom_by(1.0 / ZOOM_STEP, self.view.center()),
             Key::Character("0") => self.view.fit(),
             Key::Character("1") => self.view.zoom_to(1.0, self.view.center()),
-            Key::Character("[") => self.scale_brush(1.0 / BRUSH_STEP),
-            Key::Character("]") => self.scale_brush(BRUSH_STEP),
             Key::Character(letter) => {
                 let tool = Tool::ALL
                     .into_iter()

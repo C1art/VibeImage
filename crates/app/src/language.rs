@@ -126,6 +126,7 @@ mod tests {
         used_texts(&crates.join("app/src"), &mut used);
         // Lists what saving a rotation would lose.
         used_texts(&crates.join("codec/src"), &mut used);
+        used.extend(codec::MetadataEntry::labels().map(ToOwned::to_owned));
         assert!(used.len() > 150);
         for (name, json) in [("de", GERMAN), ("es", SPANISH), ("fr", FRENCH)] {
             let table: HashMap<String, String> = serde_json::from_str(json).unwrap();

@@ -595,7 +595,7 @@ fn show_info(context: &Context, image: &ImageStatus<'_>) {
                         row(ui, tr("Folder"), &folder.to_string_lossy());
                     }
                     for entry in image.details {
-                        row(ui, entry.label, &entry.value);
+                        row(ui, tr(entry.label), &entry.value);
                     }
                 });
         });

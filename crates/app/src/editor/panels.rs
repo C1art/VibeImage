@@ -675,13 +675,18 @@ impl Editor {
         };
         let mut text = before.clone();
         let mut is_done = false;
-        let field = ui.add(
-            egui::TextEdit::multiline(&mut text.text)
-                .desired_rows(2)
-                .desired_width(f32::INFINITY),
-        );
+        let mut output = egui::TextEdit::multiline(&mut text.text)
+            .desired_rows(2)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        let field = output.response;
         if std::mem::take(&mut self.focus_text) {
             field.request_focus();
+            // Typing replaces the example text.
+            let end = egui::text::CCursor::new(text.text.chars().count());
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), end);
+            output.state.cursor.set_char_range(Some(all));
+            output.state.store(ui.ctx(), field.id);
         }
         is_done |= field.lost_focus();
         ui.horizontal(|ui| {

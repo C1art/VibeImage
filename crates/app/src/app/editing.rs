@@ -54,15 +54,17 @@ impl App {
             self.notify(tr("Save or close the current project first").into());
             return;
         }
-        let proxy = self.proxy.clone();
+        self.editor_session += 1;
+        let (session, proxy) = (self.editor_session, self.proxy.clone());
         let report = move |event| {
             // Fails only while the app is closing.
-            let _ = proxy.send_event(AppEvent::Editor(event));
+            let _ = proxy.send_event(AppEvent::Editor { session, event });
         };
         match Editor::new(source, Arc::clone(&gpu.renderer), report) {
             Ok(editor) => {
                 self.editor = Some(editor);
                 self.pointer.dragging = false;
+                self.slideshow = None;
                 self.set_fullscreen(false);
                 self.update_title();
             }
@@ -101,8 +103,10 @@ impl App {
             EditorAction::SaveProject { choose_path, close } => {
                 let known = editor.project_path.clone().filter(|_| !choose_path);
                 let (name, document) = (editor.name.clone(), editor.document().clone());
-                self.loader
-                    .run_file_job(move || files::save_project(known, &name, document, close));
+                let session = self.editor_session;
+                self.loader.run_file_job(move || {
+                    files::save_project(session, known, &name, document, close)
+                });
             }
             EditorAction::Export(settings) => {
                 let (name, document) = (editor.name.clone(), editor.document().clone());
@@ -122,11 +126,16 @@ impl App {
 
     pub(super) fn on_project_saved(
         &mut self,
+        session: u64,
         path: PathBuf,
         document: Document,
         close: Option<Close>,
     ) {
-        let Some(editor) = &mut self.editor else {
+        let Some(editor) = self
+            .editor
+            .as_mut()
+            .filter(|_| session == self.editor_session)
+        else {
             return;
         };
         editor.name = files::stem(&path);

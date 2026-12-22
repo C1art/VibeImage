@@ -1,8 +1,8 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
-    thread,
+    sync::{Arc, OnceLock, Weak},
+    thread::{self, JoinHandle},
 };
 
 use codec::{CodecError, Format, Metadata};
@@ -41,7 +41,11 @@ pub enum AppEvent {
     Thumbnail(Thumbnail),
     Converted(Progress),
     FileTask(FileResult),
-    Editor(WorkerEvent),
+    /// Results for an editor that has been closed since are recognized by its session.
+    Editor {
+        session: u64,
+        event: WorkerEvent,
+    },
 }
 
 /// A job for the file worker, or `None` when there is nothing to report.
@@ -63,9 +67,10 @@ pub struct LoadedImage {
 #[derive(Debug)]
 pub struct Loader {
     current: Sender<PathBuf>,
-    preload: Sender<PathBuf>,
+    preload: Sender<(PathBuf, Weak<()>)>,
     folder: Sender<PathBuf>,
     files: Sender<FileJob>,
+    file_thread: JoinHandle<()>,
     gpu: Arc<OnceLock<Gpu>>,
 }
 
@@ -100,11 +105,13 @@ impl Loader {
                 let _ = proxy.send_event(event);
             }
         };
+        let (files, file_thread) = file_worker(proxy.clone())?;
         Ok(Self {
             current: worker("load", load(Arc::clone(&gpu), proxy.clone()))?,
             // Separate, so that a slow neighbor never delays the image the user asked for.
-            preload: worker("preload", load(Arc::clone(&gpu), proxy.clone()))?,
-            files: file_worker(proxy.clone())?,
+            preload: preload_worker(load(Arc::clone(&gpu), proxy.clone()))?,
+            files,
+            file_thread,
             gpu,
             folder: worker("folder", {
                 let proxy = proxy.clone();
@@ -120,13 +127,21 @@ impl Loader {
         let _ = self.current.send(path.to_owned());
     }
 
-    pub fn preload(&self, path: &Path) {
-        let _ = self.preload.send(path.to_owned());
+    /// Skipped if the last strong reference to `token` is gone before its turn comes.
+    pub fn preload(&self, path: &Path, token: Weak<()>) {
+        let _ = self.preload.send((path.to_owned(), token));
     }
 
     /// Runs file operations one after another, in the order they were asked for.
     pub fn run_file_job(&self, job: impl FnOnce() -> Option<FileResult> + Send + 'static) {
         let _ = self.files.send(Box::new(job));
+    }
+
+    /// Waits for file operations that were already asked for, so that none is cut off.
+    pub fn finish(self) {
+        drop(self.files);
+        // A panic there has already been reported.
+        let _ = self.file_thread.join();
     }
 
     /// Shares the graphics device with jobs that produce images.
@@ -145,28 +160,40 @@ fn worker(
     mut handle: impl FnMut(PathBuf) + Send + 'static,
 ) -> io::Result<Sender<PathBuf>> {
     let (sender, receiver) = crossbeam_channel::unbounded::<PathBuf>();
-    let skip_stale = name != "preload";
     thread::Builder::new().name(name.into()).spawn(move || {
-        while let Ok(mut path) = receiver.recv() {
-            if skip_stale {
-                path = receiver.try_iter().last().unwrap_or(path);
-            }
-            handle(path);
+        while let Ok(path) = receiver.recv() {
+            handle(receiver.try_iter().last().unwrap_or(path));
         }
     })?;
     Ok(sender)
 }
 
-fn file_worker(proxy: EventLoopProxy<AppEvent>) -> io::Result<Sender<FileJob>> {
+fn preload_worker(
+    load: impl Fn(PathBuf) + Send + 'static,
+) -> io::Result<Sender<(PathBuf, Weak<()>)>> {
+    let (sender, receiver) = crossbeam_channel::unbounded::<(PathBuf, Weak<()>)>();
+    thread::Builder::new()
+        .name("preload".into())
+        .spawn(move || {
+            for (path, token) in receiver {
+                if token.strong_count() > 0 {
+                    load(path);
+                }
+            }
+        })?;
+    Ok(sender)
+}
+
+fn file_worker(proxy: EventLoopProxy<AppEvent>) -> io::Result<(Sender<FileJob>, JoinHandle<()>)> {
     let (sender, receiver) = crossbeam_channel::unbounded::<FileJob>();
-    thread::Builder::new().name("files".into()).spawn(move || {
+    let thread = thread::Builder::new().name("files".into()).spawn(move || {
         for job in receiver {
             if let Some(result) = job() {
                 let _ = proxy.send_event(AppEvent::FileTask(result));
             }
         }
     })?;
-    Ok(sender)
+    Ok((sender, thread))
 }
 
 fn load_image(path: &Path, gpu: &OnceLock<Gpu>) -> Result<LoadedImage, CodecError> {

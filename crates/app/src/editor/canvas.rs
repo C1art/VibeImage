@@ -82,6 +82,9 @@ impl Editor {
             self.view.set_viewport(viewport);
         } else {
             self.view = View::new(canvas, viewport).with_margin(FIT_MARGIN * self.pixels_per_point);
+            // Places on the old canvas mean nothing on the new one.
+            self.selection = None;
+            self.crop = self.crop.map(|_| Area::whole(canvas));
         }
 
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
