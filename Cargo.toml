@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/C1art/VibeImage"
+publish = false
+
+[workspace.dependencies]
+codec = { path = "crates/codec" }
+compose = { path = "crates/compose" }
+document = { path = "crates/document" }
+library = { path = "crates/library" }
+pixels = { path = "crates/pixels" }
+render = { path = "crates/render" }
+update = { path = "crates/update" }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

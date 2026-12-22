@@ -1,0 +1,21 @@
+[package]
+name = "app"
+description = "VibeImage, a fast image viewer with a layer-based editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vibeimage"
+path = "src/main.rs"
+
+[dependencies]
+codec.workspace = true
+compose.workspace = true
+document.workspace = true
+library.workspace = true
+pixels.workspace = true
+render.workspace = true
+update.workspace = true

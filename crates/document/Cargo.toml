@@ -1,0 +1,11 @@
+[package]
+name = "document"
+description = "Layers, edits, undo, and the layered project format"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pixels.workspace = true

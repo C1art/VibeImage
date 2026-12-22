@@ -1,0 +1,8 @@
+[package]
+name = "pixels"
+description = "Shared pixel buffer, color and geometry types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true

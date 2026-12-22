@@ -1,0 +1,12 @@
+[package]
+name = "compose"
+description = "Turns a document into final pixels on the CPU"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+document.workspace = true
+pixels.workspace = true

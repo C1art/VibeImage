@@ -1,0 +1,11 @@
+[package]
+name = "render"
+description = "Draws images to the screen with wgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pixels.workspace = true
