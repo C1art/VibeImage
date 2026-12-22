@@ -2,8 +2,8 @@ use std::{path::PathBuf, sync::Arc};
 
 use compose::Composer;
 use document::{
-    Alignment, BlendMode, Document, LayerContent, Mask, Point, Region, RegionShape, Retouch,
-    ShapeContent, ShapeKind, Stroke, StrokeMode, TextContent,
+    Alignment, BlendMode, CopySource, CopyStroke, Document, LayerContent, Mask, Point, Region,
+    RegionShape, Retouch, ShapeContent, ShapeKind, Stroke, StrokeMode, TextContent,
 };
 use pixels::{PixelBuffer, Rgba8, Size};
 
@@ -266,4 +266,19 @@ fn blurred_shapes_fade_out_beyond_their_own_bounds() {
     // Half as strong right at the edge, and gone after three deviations.
     assert!(alpha(20).abs_diff(143) < 12, "{}", alpha(20));
     assert!(alpha(16) > 5 && alpha(9) == 0);
+}
+
+#[test]
+fn absurd_numbers_from_damaged_projects_do_no_harm() {
+    let mut document = Document::from_image("photo", gradient(Size::new(40, 30)));
+    let shape = document.add_layer("paint", LayerContent::Paint(Size::new(20, 20)));
+    let photo = document.layers()[0].id();
+    for id in [photo, shape] {
+        let layer = document.layer_mut(id).unwrap();
+        layer.filters.blur = 1e38;
+        let stroke = Stroke::clone(&stroke(StrokeMode::Paint, &[(5.0, 5.0)], 1e38, 0.5));
+        let source = CopySource::Offset(Point::new(1e38, -1e38));
+        layer.retouches = vec![Retouch::Copy(Arc::new(CopyStroke { stroke, source }))];
+    }
+    assert_eq!(render(&document).size(), document.canvas());
 }

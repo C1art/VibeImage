@@ -36,7 +36,11 @@ pub(crate) fn apply(image: &mut PixelBuffer, copy: &CopyStroke) {
     };
 
     let (offset, correction) = match copy.source {
-        CopySource::Offset(offset) => ((offset.x.round() as i32, offset.y.round() as i32), None),
+        CopySource::Offset(offset) => {
+            // Anything farther is outside of every image.
+            let whole = |distance: f32| distance.round().clamp(-1e6, 1e6) as i32;
+            ((whole(offset.x), whole(offset.y)), None)
+        }
         CopySource::Matching => {
             let Some(offset) = matching_offset(bounds, &covered, &read) else {
                 return;

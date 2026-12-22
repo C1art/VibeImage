@@ -190,7 +190,7 @@ fn restore_layer(
 }
 
 /// Sizes that aren't backed by actual pixels could otherwise claim any amount of memory.
-fn check_size(size: Size) -> Result<(), DocumentError> {
+pub(crate) fn check_size(size: Size) -> Result<(), DocumentError> {
     const MAX_PIXELS: u64 = 1 << 29;
     let is_reasonable = !size.is_empty()
         && size.width <= MAX_SIDE

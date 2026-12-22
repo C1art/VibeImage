@@ -1,4 +1,4 @@
-use pixels::PixelBuffer;
+use pixels::{BufferError, PixelBuffer};
 use rayon::prelude::*;
 
 use crate::blend::{Premultiplied, premultiply, unpremultiply};
@@ -6,23 +6,24 @@ use crate::blend::{Premultiplied, premultiply, unpremultiply};
 const SHARPEN_DEVIATION: f32 = 1.2;
 const SHARPEN_STRENGTH: f32 = 2.0;
 
-pub(crate) fn blur(image: &mut PixelBuffer, deviation: f32) {
+pub(crate) fn blur(image: &mut PixelBuffer, deviation: f32) -> Result<(), BufferError> {
     if deviation > 0.05 {
-        let blurred = gaussian(image, deviation);
+        let blurred = gaussian(image, deviation)?;
         image
             .pixels_mut()
             .par_iter_mut()
             .zip(blurred)
             .for_each(|(target, color)| *target = unpremultiply(color));
     }
+    Ok(())
 }
 
 /// Unsharp masking: exaggerates the difference to a slightly blurred copy.
-pub(crate) fn sharpen(image: &mut PixelBuffer, amount: f32) {
+pub(crate) fn sharpen(image: &mut PixelBuffer, amount: f32) -> Result<(), BufferError> {
     if amount <= 0.0 {
-        return;
+        return Ok(());
     }
-    let blurred = gaussian(image, SHARPEN_DEVIATION);
+    let blurred = gaussian(image, SHARPEN_DEVIATION)?;
     image
         .pixels_mut()
         .par_iter_mut()
@@ -38,21 +39,29 @@ pub(crate) fn sharpen(image: &mut PixelBuffer, amount: f32) {
             }
             *target = unpremultiply(result);
         });
+    Ok(())
 }
 
 /// Three box blurs in a row come very close to a Gaussian, at a cost independent of its size.
-fn gaussian(image: &PixelBuffer, deviation: f32) -> Vec<Premultiplied> {
+fn gaussian(image: &PixelBuffer, deviation: f32) -> Result<Vec<Premultiplied>, BufferError> {
     let (width, height) = (image.size().width as usize, image.size().height as usize);
-    let mut pixels: Vec<Premultiplied> = image
-        .pixels()
-        .par_iter()
-        .map(|&color| premultiply(color))
-        .collect();
+    // Needs sixteen bytes for every pixel, twice, which can be more than there is.
+    let reserve = || {
+        let mut space: Vec<Premultiplied> = Vec::new();
+        space
+            .try_reserve_exact(width * height)
+            .map(|()| space)
+            .map_err(|_| BufferError::TooLarge(image.size()))
+    };
+    let mut pixels = reserve()?;
+    pixels.par_extend(image.pixels().par_iter().map(|&color| premultiply(color)));
+    let mut spare = reserve()?;
+    spare.resize(width * height, [0.0; 4]);
     let kernel = BoxKernel::with_variance(deviation * deviation / 3.0);
     // Blurring rows and then transposing, twice, covers both directions.
-    pixels = blur_rows_and_transpose(pixels, width, kernel);
-    pixels = blur_rows_and_transpose(pixels, height, kernel);
-    pixels
+    blur_rows_and_transpose(&mut pixels, &mut spare, width, kernel);
+    blur_rows_and_transpose(&mut spare, &mut pixels, height, kernel);
+    Ok(pixels)
 }
 
 /// Averages the pixels up to `whole` steps away, plus a fraction of the next ones.
@@ -78,10 +87,11 @@ impl BoxKernel {
 }
 
 fn blur_rows_and_transpose(
-    mut pixels: Vec<Premultiplied>,
+    pixels: &mut [Premultiplied],
+    transposed: &mut [Premultiplied],
     width: usize,
     kernel: BoxKernel,
-) -> Vec<Premultiplied> {
+) {
     let height = pixels.len() / width;
     pixels.par_chunks_mut(width).for_each_init(
         || vec![[0.0; 4]; width],
@@ -92,7 +102,6 @@ fn blur_rows_and_transpose(
             }
         },
     );
-    let mut transposed = vec![[0.0; 4]; pixels.len()];
     transposed
         .par_chunks_mut(height)
         .enumerate()
@@ -101,7 +110,6 @@ fn blur_rows_and_transpose(
                 *target = pixels[y * width + x];
             }
         });
-    transposed
 }
 
 fn box_blur(source: &[Premultiplied], target: &mut [Premultiplied], kernel: BoxKernel) {
@@ -143,7 +151,7 @@ mod tests {
         let size = Size::new(61, 41);
         let mut image = PixelBuffer::filled(size, Rgba8([0, 0, 0, 255])).unwrap();
         image.pixels_mut()[20 * 61 + 30] = [255; 4];
-        let blurred = gaussian(&image, 3.0);
+        let blurred = gaussian(&image, 3.0).unwrap();
         let (mut total, mut variance_x, mut variance_y) = (0.0, 0.0, 0.0);
         for (index, color) in blurred.iter().enumerate() {
             let (x, y) = ((index % 61) as f32 - 30.0, (index / 61) as f32 - 20.0);
@@ -160,7 +168,7 @@ mod tests {
     fn transparent_pixels_do_not_tint_their_surroundings() {
         let mut image = PixelBuffer::filled(Size::new(9, 9), Rgba8([0, 255, 0, 0])).unwrap();
         image.pixels_mut()[40] = [255, 0, 0, 255];
-        blur(&mut image, 1.0);
+        blur(&mut image, 1.0).unwrap();
         for pixel in image.pixels().iter().filter(|pixel| pixel[3] > 0) {
             assert_eq!(pixel[..3], [255, 0, 0]);
         }

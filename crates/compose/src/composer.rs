@@ -96,7 +96,7 @@ impl Composer {
         for layer in &visible {
             let content = self.update_layer(layer)?.retouched.size();
             let layer_scale = layer.transform.to_canvas(content).mean_scale() * scale;
-            self.finish_layer(layer, layer_scale);
+            self.finish_layer(layer, layer_scale)?;
         }
         let placed: Vec<Placed<'_>> = visible
             .iter()
@@ -178,9 +178,9 @@ impl Composer {
     }
 
     /// Applies adjustments, filters and the mask, and prepares for sampling at `scale`.
-    fn finish_layer(&mut self, layer: &Layer, scale: f32) {
+    fn finish_layer(&mut self, layer: &Layer, scale: f32) -> Result<(), BufferError> {
         let Some(cached) = self.layers.get_mut(&layer.id()) else {
-            return;
+            return Ok(());
         };
         let is_current = cached.finished.as_ref().is_some_and(|finished| {
             finished.adjustments == layer.adjustments
@@ -203,8 +203,8 @@ impl Composer {
             if margin > 0 {
                 pixels = padded(&pixels, margin);
             }
-            blur::blur(&mut pixels, layer.filters.blur);
-            blur::sharpen(&mut pixels, layer.filters.sharpen);
+            blur::blur(&mut pixels, blur_deviation(layer))?;
+            blur::sharpen(&mut pixels, layer.filters.sharpen)?;
             if let Some(mask) = &layer.mask {
                 retouch::apply_mask(&mut pixels, mask, margin);
             }
@@ -220,6 +220,7 @@ impl Composer {
         if let Some(finished) = &mut cached.finished {
             finished.raster.prepare(scale);
         }
+        Ok(())
     }
 
     fn draw_content(&mut self, content: &LayerContent) -> Result<Arc<PixelBuffer>, BufferError> {
@@ -235,11 +236,18 @@ impl Composer {
     }
 }
 
+/// Far beyond what the editor offers. Damaged projects can contain anything.
+const MAX_BLUR: f32 = 200.0;
+
+fn blur_deviation(layer: &Layer) -> f32 {
+    layer.filters.blur.min(MAX_BLUR)
+}
+
 /// Images keep their hard edges, but anything drawn needs room for its blur to spread.
 fn blur_margin(layer: &Layer) -> u32 {
     match layer.content {
         LayerContent::Image(_) => 0,
-        _ => (layer.filters.blur * 3.0).ceil() as u32,
+        _ => (blur_deviation(layer) * 3.0).ceil() as u32,
     }
 }
 

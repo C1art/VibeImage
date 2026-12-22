@@ -30,6 +30,11 @@ impl Document {
         document
     }
 
+    /// Whether projects can have a canvas of this size.
+    pub fn allows(canvas: Size) -> bool {
+        crate::project::check_size(canvas).is_ok()
+    }
+
     pub const fn canvas(&self) -> Size {
         self.canvas
     }
