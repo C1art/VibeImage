@@ -12,6 +12,7 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Open from the command line or by drag and drop
 - [x] Open with the file dialog (not tried on Windows)
 - [x] PNG, JPEG, GIF, WebP, BMP, TIFF, ICO
+- [x] SVG, and the flattened image of Photoshop files (PSD, PSB)
 - [x] HEIC, AVIF and camera RAW through Windows codecs (not tried with real files)
 - [x] Animated GIF, WebP and PNG, with pause
 - [x] EXIF orientation and ICC colors
@@ -20,12 +21,15 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Checkerboard behind transparency; sharp pixels when zoomed in
 - [x] Rotate and flip, and save the result to the file; JPEG without quality loss
 - [x] Previous and next image in the folder, preloaded
+- [x] Gallery of a folder, filmstrip and slideshow
+- [x] Convert and resize many images at once
+- [~] Print (`dev`, not tried on Windows)
 - [x] Image details, including camera data
 - [x] Copy image, copy path, paste image
 - [x] Rename
 - [x] Delete to the Recycle Bin, show in Explorer (not tried on Windows)
 - [x] Recent files
-- [x] Settings: theme, mouse wheel
+- [x] Settings: theme, mouse wheel, filmstrip, update check
 
 ## Editor
 

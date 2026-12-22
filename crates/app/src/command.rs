@@ -10,6 +10,15 @@ pub enum Command {
     /// Opens an entry of the recent files list.
     OpenRecent(usize),
     ClearRecent,
+    /// Opens an image of the folder by its position.
+    OpenAt(usize),
+    ToggleGallery,
+    ToggleFilmstrip,
+    ToggleSlideshow,
+    /// Converts or resizes images.
+    Convert,
+    CancelConversion,
+    Print,
     /// Opens the current image in the editor.
     Edit,
     NewCanvas,
@@ -58,6 +67,7 @@ impl Command {
                 Key::Character("c") => Some(Self::CopyImage),
                 Key::Character("C") => Some(Self::CopyPath),
                 Key::Character("v") => Some(Self::Paste),
+                Key::Character("p") => Some(Self::Print),
                 Key::Character("e") => Some(Self::ShowInFolder),
                 _ => None,
             };
@@ -69,6 +79,7 @@ impl Command {
             Key::Named(NamedKey::F2) => Self::Rename,
             Key::Named(NamedKey::Delete) => Self::Delete,
             Key::Named(NamedKey::F11) => Self::ToggleFullscreen,
+            Key::Named(NamedKey::F5) => Self::ToggleSlideshow,
             Key::Named(NamedKey::Escape) => Self::LeaveFullscreen,
             Key::Character("+" | "=") => Self::ZoomIn,
             Key::Character("-") => Self::ZoomOut,
@@ -80,6 +91,8 @@ impl Command {
             Key::Character("v") => Self::FlipVertically,
             Key::Character("e") => Self::Edit,
             Key::Character("f") => Self::ToggleFullscreen,
+            Key::Character("g") => Self::ToggleGallery,
+            Key::Character("t") => Self::ToggleFilmstrip,
             Key::Character("i") => Self::ToggleInfo,
             _ => return None,
         };

@@ -61,7 +61,7 @@ pub fn encode(
                 )
                 .map_err(unencodable)?;
         }
-        Format::Heic | Format::Avif | Format::Raw => {
+        Format::Heic | Format::Avif | Format::Raw | Format::Svg | Format::Psd => {
             return Err(CodecError::Unencodable(format!(
                 "writing {} files isn't supported",
                 options.format.name()

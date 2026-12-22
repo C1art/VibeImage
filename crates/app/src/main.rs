@@ -2,6 +2,7 @@
 
 mod app;
 mod command;
+mod convert;
 mod editor;
 mod files;
 mod folder;
@@ -9,6 +10,7 @@ mod gpu;
 mod loader;
 mod platform;
 mod player;
+mod thumbnails;
 mod ui;
 mod view;
 

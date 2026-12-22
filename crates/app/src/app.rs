@@ -1,3 +1,4 @@
+mod browsing;
 mod editing;
 mod file_actions;
 mod updating;
@@ -32,10 +33,12 @@ use crate::{
     loader::{AppEvent, LoadedImage, Loader},
     platform,
     player::Player,
-    ui::{self, BAR_HEIGHT, Dialog, ImageStatus, Interface, Status},
+    thumbnails::Thumbnails,
+    ui::{self, BAR_HEIGHT, Dialog, Gallery, ImageStatus, Interface, STRIP_HEIGHT, Status},
     view::{Placement, Point, View},
 };
 
+use browsing::Conversion;
 use updating::UpdateState;
 
 const ZOOM_STEP: f32 = 1.25;
@@ -79,6 +82,12 @@ pub struct App {
     shown: Option<Shown>,
     preloaded: HashMap<PathBuf, Option<LoadedImage>>,
     folder: Folder,
+    thumbnails: Thumbnails,
+    /// Open while the user looks at the whole folder.
+    gallery: Option<Gallery>,
+    /// When the next image follows, while a slideshow runs.
+    slideshow: Option<Instant>,
+    conversion: Option<Conversion>,
     message: Option<String>,
     /// Short-lived feedback, and when it disappears.
     notice: Option<(String, Instant)>,
@@ -128,6 +137,10 @@ impl App {
             shown: None,
             preloaded: HashMap::new(),
             folder: Folder::default(),
+            thumbnails: Thumbnails::new(proxy.clone()),
+            gallery: None,
+            slideshow: None,
+            conversion: None,
             notice: None,
             dialog: None,
             editor: None,
@@ -270,13 +283,16 @@ impl App {
             Command::Previous => self.browse(-1),
             Command::ToggleInfo => self.show_info = !self.show_info,
             Command::ToggleFullscreen => self.set_fullscreen(!self.is_fullscreen()),
-            Command::LeaveFullscreen => self.set_fullscreen(false),
+            Command::LeaveFullscreen => {
+                self.slideshow = None;
+                self.set_fullscreen(false);
+            }
             Command::TogglePlayback => {
                 if let Some(player) = self.shown.as_mut().and_then(|s| s.image.player.as_mut()) {
                     player.toggle_paused();
                 }
             }
-            _ if self.run_file_command(command) => {}
+            _ if self.run_file_command(command) || self.run_browsing_command(command) => {}
             _ => {
                 if let Some(Shown { view, .. }) = &mut self.shown {
                     change_view(view, command);
@@ -313,7 +329,12 @@ impl App {
         let bar = if self.is_fullscreen() {
             0.0
         } else {
-            (BAR_HEIGHT * window.scale_factor() as f32).round()
+            let strip = if self.library.settings.filmstrip {
+                STRIP_HEIGHT
+            } else {
+                0.0
+            };
+            ((BAR_HEIGHT + strip) * window.scale_factor() as f32).round()
         };
         [
             (size.width as f32).max(1.0),
@@ -364,6 +385,7 @@ impl App {
         let pixel_size = [size[0] as u32, size[1] as u32];
         let image = match &self.editor {
             Some(editor) => editor.canvas_image(),
+            None if self.gallery.is_some() => None,
             None => self
                 .shown
                 .as_ref()
@@ -470,18 +492,30 @@ impl App {
             show_info: self.show_info,
             show_bar,
             update: self.update.available(),
+            folder: &self.folder,
+            show_strip: self.library.settings.filmstrip && show_bar,
+            conversion: self.conversion.as_ref().map(Conversion::state),
         };
         let mut commands = Vec::new();
         let repaint_after = interface.update(gpu, window, |ui| {
-            ui::show(ui, &status, self.dialog.as_mut(), &mut commands);
+            ui::show(
+                ui,
+                &status,
+                self.dialog.as_mut(),
+                self.gallery.as_mut(),
+                &mut self.thumbnails,
+                &mut commands,
+            );
         });
+        self.thumbnails.finish_frame();
         self.interface_wake = Instant::now().checked_add(repaint_after);
         commands
     }
 
     /// There is something to show, or nothing that is worth waiting for.
     fn is_ready_to_appear(&self) -> bool {
-        self.surface.is_some() && (self.shown.is_some() || self.message.is_some())
+        self.surface.is_some()
+            && (self.shown.is_some() || self.message.is_some() || self.gallery.is_some())
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: GpuError) {
@@ -621,10 +655,21 @@ impl ApplicationHandler<AppEvent> for App {
                     self.notify(failure);
                 }
             }
+            AppEvent::FolderOpened { path, folder } => {
+                self.preloaded.remove(&path);
+                if self.requested.as_ref() == Some(&path) {
+                    self.open_folder(folder);
+                }
+            }
+            AppEvent::Thumbnail(thumbnail) => self.thumbnails.on_loaded(thumbnail),
+            AppEvent::Converted(progress) => self.on_converted(progress),
             AppEvent::FileTask(result) => self.on_file_result(result),
             AppEvent::FolderListed { path, folder } => {
                 if self.requested.as_ref() == Some(&path) {
                     self.folder = folder;
+                    if let Some(gallery) = &mut self.gallery {
+                        *gallery = Gallery::new(self.folder.position(&path).unwrap_or(0));
+                    }
                     self.preload_neighbors();
                 }
             }
@@ -684,12 +729,14 @@ impl ApplicationHandler<AppEvent> for App {
                         self.run_editor_action(action);
                     }
                     self.request_redraw();
+                } else if self.gallery.is_some() {
+                    self.on_gallery_key(&event);
                 } else if let Some(command) = Command::from_key(&event, self.modifiers) {
                     self.run(command);
                 }
             }
-            // The editor gets its pointer input through the interface.
-            _ if self.editor.is_some() => {}
+            // The editor and the gallery get their pointer input through the interface.
+            _ if self.editor.is_some() || self.gallery.is_some() => {}
             WindowEvent::CursorMoved { position, .. } => {
                 self.on_cursor_moved([position.x as f32, position.y as f32]);
             }
@@ -711,7 +758,8 @@ impl ApplicationHandler<AppEvent> for App {
             .as_ref()
             .and_then(|shown| shown.image.player.as_ref()?.next_wake());
         let notice = self.notice.as_ref().map(|(_, end)| *end);
-        let wake = [animation, self.interface_wake, notice]
+        self.advance_slideshow();
+        let wake = [animation, self.interface_wake, notice, self.slideshow]
             .into_iter()
             .flatten()
             .min();

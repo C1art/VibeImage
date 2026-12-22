@@ -1,4 +1,5 @@
 mod dialog;
+mod gallery;
 
 use std::{path::Path, sync::Arc};
 
@@ -9,9 +10,15 @@ use library::RecentFiles;
 use pixels::Size;
 use winit::{event::WindowEvent, window::Window};
 
-use crate::{command::Command, gpu::Gpu, gpu::SURFACE_FORMAT};
+use crate::{
+    command::Command,
+    folder::Folder,
+    gpu::{Gpu, SURFACE_FORMAT},
+    thumbnails::Thumbnails,
+};
 
 pub use dialog::Dialog;
+pub use gallery::{Gallery, STRIP_HEIGHT};
 
 /// Height of the bottom bar in logical points.
 pub const BAR_HEIGHT: f32 = 44.0;
@@ -46,6 +53,10 @@ pub struct Status<'a> {
     pub show_bar: bool,
     /// Version of an update that can be installed.
     pub update: Option<&'a str>,
+    pub folder: &'a Folder,
+    pub show_strip: bool,
+    /// Done and total images of a running conversion.
+    pub conversion: Option<(usize, usize)>,
 }
 
 /// The interface drawn over the image.
@@ -186,6 +197,8 @@ pub fn show(
     ui: &mut Ui,
     status: &Status<'_>,
     dialog: Option<&mut Dialog>,
+    gallery: Option<&mut Gallery>,
+    thumbnails: &mut Thumbnails,
     commands: &mut Vec<Command>,
 ) {
     if let Some(dialog) = dialog {
@@ -206,7 +219,17 @@ pub fn show(
                     }
                     let open = "Open (Ctrl+O)";
                     button(commands, ui, icon::FOLDER_OPEN, open, false, Command::Open);
-                    if let Some(image) = &status.image {
+                    if status.folder.len() > 0 {
+                        button(
+                            commands,
+                            ui,
+                            icon::SQUARES_FOUR,
+                            "All images in the folder (G)",
+                            gallery.is_some(),
+                            Command::ToggleGallery,
+                        );
+                    }
+                    if let (Some(image), None) = (&status.image, &gallery) {
                         show_bar(ui, image, status.show_info, commands);
                     } else {
                         let new = "New canvas (Ctrl+N)";
@@ -225,8 +248,22 @@ pub fn show(
                 });
             });
     }
-    if let (true, Some(image)) = (status.show_info, &status.image) {
-        show_info(ui.ctx(), image);
+    if let Some(progress) = status.conversion {
+        show_conversion(ui, progress, commands);
+    }
+    if let Some(gallery) = gallery {
+        gallery::show(ui, gallery, status.folder, thumbnails, commands);
+    } else {
+        if status.show_strip && status.folder.len() > 0 {
+            let current = status.image.as_ref().and_then(|image| image.place);
+            let current = current.map(|(position, _)| position - 1);
+            gallery::show_strip(ui, status.folder, current, thumbnails, commands);
+        }
+        if status.show_info
+            && let Some(image) = &status.image
+        {
+            show_info(ui.ctx(), image);
+        }
     }
     if let Some(notice) = status.notice {
         egui::Area::new(egui::Id::unique("notice"))
@@ -248,6 +285,27 @@ pub fn show(
                 });
             });
     }
+}
+
+fn show_conversion(ui: &Ui, (done, total): (usize, usize), commands: &mut Vec<Command>) {
+    egui::Area::new(egui::Id::unique("conversion"))
+        .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -BAR_HEIGHT - 12.0])
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let progress = done as f32 / total.max(1) as f32;
+                    let text = format!("{done} / {total}");
+                    ui.add(
+                        egui::ProgressBar::new(progress)
+                            .desired_width(180.0)
+                            .text(text),
+                    );
+                    if ui.button("Stop").clicked() {
+                        commands.push(Command::CancelConversion);
+                    }
+                });
+            });
+        });
 }
 
 fn show_recent(ui: &mut Ui, recent: &RecentFiles, commands: &mut Vec<Command>) {
@@ -455,6 +513,12 @@ fn show_menu(ui: &mut Ui, commands: &mut Vec<Command>) {
         item(ui, "New canvas", "Ctrl+N", Command::NewCanvas);
         ui.separator();
         item(ui, "Show in Explorer", "Ctrl+E", Command::ShowInFolder);
+        item(ui, "Convert or resize", "", Command::Convert);
+        item(ui, "Print", "Ctrl+P", Command::Print);
+        ui.separator();
+        item(ui, "Filmstrip", "T", Command::ToggleFilmstrip);
+        item(ui, "Slideshow", "F5", Command::ToggleSlideshow);
+        ui.separator();
         item(ui, "Rename", "F2", Command::Rename);
         item(ui, "Delete", "Del", Command::Delete);
     });

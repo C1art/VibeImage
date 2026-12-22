@@ -24,6 +24,7 @@ pub struct Settings {
     pub theme: ThemeChoice,
     pub wheel: WheelAction,
     pub check_for_updates: bool,
+    pub filmstrip: bool,
 }
 
 impl Default for Settings {
@@ -32,6 +33,7 @@ impl Default for Settings {
             theme: ThemeChoice::default(),
             wheel: WheelAction::default(),
             check_for_updates: true,
+            filmstrip: false,
         }
     }
 }

@@ -2,6 +2,7 @@ use std::{fs, ops::ControlFlow, time::Duration};
 
 use codec::{
     CodecError, EncodeOptions, Format, Metadata, decode, decode_animation, encode, save_file,
+    shrink,
 };
 use image::{Delay, ImageEncoder, codecs::gif::GifEncoder, codecs::png::PngEncoder};
 use pixels::{PixelBuffer, Rgba8, Size};
@@ -156,4 +157,56 @@ fn failed_verification_keeps_the_original() {
     save_file(&path, b"new", |bytes| bytes == b"new").unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
     fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn svg_is_drawn_sharply_and_never_reads_other_files() {
+    let secret = std::env::temp_dir().join(format!("vibeimage-svg-{}.png", std::process::id()));
+    fs::write(&secret, png_with(|_| {})).unwrap();
+    let svg = format!(
+        r##"<?xml version="1.0"?>
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+            width="16" height="8">
+            <rect width="8" height="8" fill="#0f0"/>
+            <image x="8" width="8" height="8" xlink:href="{}"/>
+        </svg>"##,
+        secret.display()
+    );
+    let decoded = decode(svg.as_bytes()).unwrap();
+    fs::remove_file(&secret).unwrap();
+    assert_eq!(decoded.format, Format::Svg);
+    assert_eq!(decoded.pixels.size(), Size::new(1024, 512));
+    assert_eq!(decoded.pixels.get(511, 300), Some(Rgba8([0, 255, 0, 255])));
+    assert_eq!(decoded.pixels.get(600, 300), Some(Rgba8([0; 4])));
+}
+
+#[test]
+fn hostile_svg_files_are_errors_or_images_but_never_crash() {
+    let nested = |depth: usize| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{}<rect width="9" height="9"/>{}</svg>"#,
+            r#"<g opacity="0.99">"#.repeat(depth),
+            "</g>".repeat(depth)
+        )
+    };
+    assert!(decode(nested(60).as_bytes()).is_ok());
+    let _ = decode(nested(190).as_bytes());
+    let _ = decode(nested(100_000).as_bytes());
+    let endless = r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">
+        <g id="a"><use href="#a"/></g></svg>"##;
+    let _ = decode(endless.as_bytes());
+    let huge = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1e30" height="1"/>"#;
+    if let Ok(decoded) = decode(huge.as_bytes()) {
+        assert!(decoded.pixels.size().width <= 8192);
+    }
+}
+
+#[test]
+fn shrinking_ignores_the_color_of_transparent_pixels() {
+    let small = shrink(sample(), 4).unwrap();
+    assert_eq!(small.size(), Size::new(4, 2));
+    for pixel in small.pixels().iter().filter(|pixel| pixel[3] > 0) {
+        assert!(pixel[0] > 250 && pixel[2] < 5, "{pixel:?}");
+    }
+    assert_eq!(shrink(sample(), 16).unwrap(), sample());
 }

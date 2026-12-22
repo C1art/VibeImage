@@ -3,7 +3,7 @@ use std::{fs::File, io::Cursor, io::Read, path::Path};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use pixels::{PixelBuffer, Size};
 
-use crate::{CodecError, Format, Metadata, color::convert_to_srgb};
+use crate::{CodecError, Format, Metadata, color::convert_to_srgb, psd, svg};
 
 const MAX_FILE_BYTES: u64 = 2 << 30;
 const MAX_SIDE: u32 = 65_535;
@@ -62,8 +62,25 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedImage, CodecError> {
 
 /// Decodes a file whose format was already [identified](Format::identify).
 pub fn decode_as(bytes: &[u8], format: Format) -> Result<DecodedImage, CodecError> {
+    let without_metadata = |pixels, icc: Option<Vec<u8>>| DecodedImage {
+        pixels: match &icc {
+            Some(icc) => convert_to_srgb(pixels, icc),
+            None => pixels,
+        },
+        format,
+        metadata: Metadata::default(),
+    };
+    match format {
+        Format::Svg => return Ok(without_metadata(svg::decode(bytes)?, None)),
+        Format::Psd => {
+            let (pixels, icc) = psd::decode(bytes, check_size)?;
+            return Ok(without_metadata(pixels, icc));
+        }
+        _ => {}
+    }
     let Some(image_format) = format.to_image() else {
-        return decode_with_windows(bytes, format);
+        let (pixels, icc) = decode_with_windows(bytes, format)?;
+        return Ok(without_metadata(pixels, icc));
     };
     let mut reader = ImageReader::with_format(Cursor::new(bytes), image_format);
     reader.limits(limits());
@@ -95,21 +112,15 @@ pub fn decode_as(bytes: &[u8], format: Format) -> Result<DecodedImage, CodecErro
     })
 }
 
+type WindowsImage = (PixelBuffer, Option<Vec<u8>>);
+
 #[cfg(windows)]
-fn decode_with_windows(bytes: &[u8], format: Format) -> Result<DecodedImage, CodecError> {
-    let (pixels, icc) = crate::wic::decode(bytes, format, check_size)?;
-    Ok(DecodedImage {
-        pixels: match &icc {
-            Some(icc) => convert_to_srgb(pixels, icc),
-            None => pixels,
-        },
-        format,
-        metadata: Metadata::default(),
-    })
+fn decode_with_windows(bytes: &[u8], format: Format) -> Result<WindowsImage, CodecError> {
+    crate::wic::decode(bytes, format, check_size)
 }
 
 #[cfg(not(windows))]
-fn decode_with_windows(_: &[u8], format: Format) -> Result<DecodedImage, CodecError> {
+fn decode_with_windows(_: &[u8], format: Format) -> Result<WindowsImage, CodecError> {
     Err(format
         .windows_extension()
         .map_or(CodecError::UnknownFormat, CodecError::ExtensionMissing))

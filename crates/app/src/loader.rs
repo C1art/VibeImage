@@ -12,11 +12,13 @@ use render::GpuImage;
 use winit::event_loop::EventLoopProxy;
 
 use crate::{
+    convert::Progress,
     editor::WorkerEvent,
     files::FileResult,
     folder::Folder,
     gpu::{Gpu, GpuError},
     player::Player,
+    thumbnails::Thumbnail,
 };
 
 /// Results from worker threads, delivered to the UI thread.
@@ -31,6 +33,13 @@ pub enum AppEvent {
         path: PathBuf,
         folder: Folder,
     },
+    /// The path was a folder instead of an image.
+    FolderOpened {
+        path: PathBuf,
+        folder: Folder,
+    },
+    Thumbnail(Thumbnail),
+    Converted(Progress),
     FileTask(FileResult),
     Editor(WorkerEvent),
 }
@@ -81,7 +90,14 @@ impl Loader {
         let load = |gpu: Arc<OnceLock<Gpu>>, proxy: EventLoopProxy<AppEvent>| {
             move |path: PathBuf| {
                 let result = load_image(&path, &gpu);
-                let _ = proxy.send_event(AppEvent::ImageLoaded { path, result });
+                // Checked only on failure, so that it never delays an image.
+                let event = if result.is_err() && path.is_dir() {
+                    let folder = Folder::inside(&path);
+                    AppEvent::FolderOpened { path, folder }
+                } else {
+                    AppEvent::ImageLoaded { path, result }
+                };
+                let _ = proxy.send_event(event);
             }
         };
         Ok(Self {

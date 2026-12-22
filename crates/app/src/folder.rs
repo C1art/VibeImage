@@ -19,13 +19,22 @@ impl Folder {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         };
-        let mut images: Vec<PathBuf> = fs::read_dir(parent)
+        Self::list(parent, |found| same_name(found, path))
+    }
+
+    /// Lists the images in a folder.
+    pub fn inside(folder: &Path) -> Self {
+        Self::list(folder, |_| false)
+    }
+
+    fn list(folder: &Path, is_wanted: impl Fn(&Path) -> bool) -> Self {
+        let mut images: Vec<PathBuf> = fs::read_dir(folder)
             .into_iter()
             .flatten()
             .flatten()
             .map(|entry| entry.path())
             // The opened file belongs here even when its extension is unusual.
-            .filter(|found| Format::from_path(found).is_some() || same_name(found, path))
+            .filter(|found| Format::from_path(found).is_some() || is_wanted(found))
             .collect();
         images.sort_by(|a, b| natural_order(&name(a), &name(b)));
         Self { images }
@@ -33,6 +42,10 @@ impl Folder {
 
     pub fn len(&self) -> usize {
         self.images.len()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Path> {
+        self.images.get(index).map(PathBuf::as_path)
     }
 
     pub fn remove(&mut self, path: &Path) {

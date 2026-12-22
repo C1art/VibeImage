@@ -83,6 +83,7 @@ impl App {
             | Command::CopyPath
             | Command::Rename
             | Command::Delete
+            | Command::Print
             | Command::ShowInFolder => {}
             _ => return false,
         }
@@ -108,6 +109,11 @@ impl App {
                     name: name.into_owned(),
                     path,
                 });
+            }
+            Command::Print => {
+                self.notify("Preparing to print…".into());
+                self.loader
+                    .run_file_job(move || files::print(&path, change));
             }
             Command::Delete => self.loader.run_file_job(move || Some(files::delete(path))),
             Command::ShowInFolder => self
@@ -137,6 +143,8 @@ impl App {
             Some(Dialog::NewCanvas { size, transparent }) => {
                 self.create_canvas(size, transparent);
             }
+            Some(Dialog::Convert { files, settings }) => self.start_conversion(files, settings),
+            Some(Dialog::ConvertFailures { .. }) => {}
             Some(Dialog::Update { .. }) => self.download_update(),
             None => {}
         }
@@ -161,6 +169,7 @@ impl App {
             FileResult::OrientationSaved(path) => {
                 self.notify("Rotation saved".into());
                 self.preloaded.remove(&path);
+                self.thumbnails.forget(&path);
                 if self.is_current(&path) {
                     self.requested = Some(path.clone());
                     self.loader.load(&path);

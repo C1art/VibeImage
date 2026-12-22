@@ -27,11 +27,13 @@ egui-phosphor = "0.15"
 egui-wgpu = { version = "0.38", default-features = false }
 egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "x11"] }
 embed-resource = "3.0"
+fast_image_resize = "6.2"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "rayon", "tiff", "webp"] }
 kamadak-exif = "0.6"
 moxcms = "0.8"
 pollster = "0.4"
 rayon = "1.12"
+resvg = { version = "0.51", default-features = false, features = ["memmap-fonts", "raster-images", "system-fonts", "text"] }
 rfd = { version = "0.18", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -40,7 +42,7 @@ sha2 = "0.10"
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
 ureq = { version = "3.6", default-features = false }
 wgpu = { version = "30", default-features = false, features = ["dx12", "std", "vulkan", "wgsl"] }
-windows = { version = "0.62", features = ["Win32_Graphics_Imaging", "Win32_System_Com"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Imaging", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 
 [profile.release]

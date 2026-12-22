@@ -8,11 +8,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+fast_image_resize.workspace = true
 image.workspace = true
 kamadak-exif.workspace = true
 moxcms.workspace = true
 pixels.workspace = true
 rayon.workspace = true
+resvg.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

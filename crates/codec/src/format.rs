@@ -2,6 +2,8 @@ use std::path::Path;
 
 use image::ImageFormat;
 
+use crate::{psd, svg};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
     Png,
@@ -13,12 +15,14 @@ pub enum Format {
     Ico,
     Heic,
     Avif,
+    Svg,
+    Psd,
     /// Any camera RAW format.
     Raw,
 }
 
 impl Format {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Png,
         Self::Jpeg,
         Self::Gif,
@@ -28,6 +32,8 @@ impl Format {
         Self::Ico,
         Self::Heic,
         Self::Avif,
+        Self::Svg,
+        Self::Psd,
         Self::Raw,
     ];
 
@@ -35,6 +41,12 @@ impl Format {
     pub fn detect(bytes: &[u8]) -> Option<Self> {
         if let Some(format) = detect_heif(bytes) {
             return Some(format);
+        }
+        if psd::detect(bytes) {
+            return Some(Self::Psd);
+        }
+        if svg::detect(bytes) {
+            return Some(Self::Svg);
         }
         let detected = image::guess_format(bytes).ok()?;
         Self::ALL
@@ -70,6 +82,8 @@ impl Format {
             Self::Ico => &["ico"],
             Self::Heic => &["heic", "heif", "hif"],
             Self::Avif => &["avif"],
+            Self::Svg => &["svg"],
+            Self::Psd => &["psd", "psb"],
             Self::Raw => &[
                 "dng", "cr2", "cr3", "nef", "nrw", "arw", "sr2", "raf", "orf", "rw2", "pef", "srw",
             ],
@@ -87,6 +101,8 @@ impl Format {
             Self::Ico => "ICO",
             Self::Heic => "HEIC",
             Self::Avif => "AVIF",
+            Self::Svg => "SVG",
+            Self::Psd => "Photoshop",
             Self::Raw => "Camera RAW",
         }
     }
@@ -101,7 +117,7 @@ impl Format {
         }
     }
 
-    /// `None` for formats that only Windows can decode.
+    /// `None` for formats that the `image` crate can't decode.
     pub(crate) const fn to_image(self) -> Option<ImageFormat> {
         Some(match self {
             Self::Png => ImageFormat::Png,
@@ -111,7 +127,7 @@ impl Format {
             Self::Bmp => ImageFormat::Bmp,
             Self::Tiff => ImageFormat::Tiff,
             Self::Ico => ImageFormat::Ico,
-            Self::Heic | Self::Avif | Self::Raw => return None,
+            Self::Heic | Self::Avif | Self::Svg | Self::Psd | Self::Raw => return None,
         })
     }
 }

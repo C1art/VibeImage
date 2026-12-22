@@ -9,7 +9,10 @@ mod format;
 mod jpeg_exif;
 mod metadata;
 mod orient;
+mod psd;
+mod resize;
 mod save;
+mod svg;
 #[cfg(windows)]
 mod wic;
 
@@ -20,4 +23,5 @@ pub use error::CodecError;
 pub use format::Format;
 pub use metadata::{Metadata, MetadataEntry};
 pub use orient::{LossPolicy, ReorientOutcome, Reorientation, reorient_file};
+pub use resize::{shrink, thumbnail};
 pub use save::save_file;

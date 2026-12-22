@@ -130,6 +130,26 @@ pub fn delete(path: PathBuf) -> FileResult {
     }
 }
 
+/// Hands a copy to the print dialog of Windows, as seen on screen.
+pub fn print(path: &Path, change: Reorientation) -> Option<FileResult> {
+    let print = || -> Result<(), String> {
+        let image = codec::decode_file(path).map_err(|error| error.to_string())?;
+        let options = EncodeOptions::new(codec::Format::Png);
+        let bytes = codec::encode(&change.apply(&image.pixels), &Metadata::default(), options)
+            .map_err(|error| error.to_string())?;
+        // The dialog reads the file later, so it stays there until the next time.
+        let folder = std::env::temp_dir().join("VibeImage print");
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        let copy = folder.join(format!("{}.png", stem(path)));
+        fs::write(&copy, bytes).map_err(|error| error.to_string())?;
+        platform::print(&copy)
+    };
+    print()
+        .err()
+        .map(|reason| FileResult::Notice(format!("Can't print: {reason}")))
+}
+
 pub fn show_in_folder(path: &Path) -> Option<FileResult> {
     platform::show_in_folder(path)
         .err()

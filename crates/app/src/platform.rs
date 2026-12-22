@@ -8,6 +8,10 @@ use winit::window::WindowAttributes;
 mod system {
     use std::{os::windows::process::CommandExt, process::Command};
 
+    use windows::{
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        core::{HSTRING, w},
+    };
     use winit::{
         dpi::PhysicalSize,
         platform::windows::{IconExtWindows, WindowAttributesExtWindows},
@@ -53,6 +57,19 @@ mod system {
             .map_err(|error| error.to_string())
     }
 
+    /// Opens the system's print dialog for an image file.
+    pub fn print(path: &Path) -> Result<(), String> {
+        let path = HSTRING::from(path.as_os_str());
+        // SAFETY: Both strings are valid and end with a zero, and they outlive the call.
+        let result = unsafe { ShellExecuteW(None, w!("print"), &path, None, None, SW_SHOWNORMAL) };
+        // Values up to 32 are error codes instead of handles.
+        if result.0 as usize > 32 {
+            Ok(())
+        } else {
+            Err("Windows has no app that can print images".into())
+        }
+    }
+
     pub fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
         trash::delete(path).map_err(|error| error.to_string())
     }
@@ -91,6 +108,10 @@ mod system {
         Err("only available on Windows".into())
     }
 
+    pub fn print(_: &Path) -> Result<(), String> {
+        Err("only available on Windows".into())
+    }
+
     pub fn move_to_recycle_bin(_: &Path) -> Result<(), String> {
         Err("only available on Windows".into())
     }
@@ -101,5 +122,6 @@ mod system {
 }
 
 pub use system::{
-    choose_save_path, move_to_recycle_bin, pick_image, run_installer, show_in_folder, with_icon,
+    choose_save_path, move_to_recycle_bin, pick_image, print, run_installer, show_in_folder,
+    with_icon,
 };

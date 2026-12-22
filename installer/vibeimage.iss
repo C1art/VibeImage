@@ -82,6 +82,12 @@ Root: HKA; Tasks: associate; Subkey: "Software\VibeImage\Capabilities\FileAssoci
 Root: HKA; Tasks: associate; Subkey: "Software\Classes\.tiff\OpenWithProgids"; ValueType: string; ValueName: "VibeImage.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Tasks: associate; Subkey: "Software\VibeImage\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ico"; ValueData: "VibeImage.Image"
 Root: HKA; Tasks: associate; Subkey: "Software\Classes\.ico\OpenWithProgids"; ValueType: string; ValueName: "VibeImage.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Tasks: associate; Subkey: "Software\VibeImage\Capabilities\FileAssociations"; ValueType: string; ValueName: ".svg"; ValueData: "VibeImage.Image"
+Root: HKA; Tasks: associate; Subkey: "Software\Classes\.svg\OpenWithProgids"; ValueType: string; ValueName: "VibeImage.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Tasks: associate; Subkey: "Software\VibeImage\Capabilities\FileAssociations"; ValueType: string; ValueName: ".psd"; ValueData: "VibeImage.Image"
+Root: HKA; Tasks: associate; Subkey: "Software\Classes\.psd\OpenWithProgids"; ValueType: string; ValueName: "VibeImage.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Tasks: associate; Subkey: "Software\VibeImage\Capabilities\FileAssociations"; ValueType: string; ValueName: ".psb"; ValueData: "VibeImage.Image"
+Root: HKA; Tasks: associate; Subkey: "Software\Classes\.psb\OpenWithProgids"; ValueType: string; ValueName: "VibeImage.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Tasks: associate; Subkey: "Software\VibeImage\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heic"; ValueData: "VibeImage.Image"
 Root: HKA; Tasks: associate; Subkey: "Software\Classes\.heic\OpenWithProgids"; ValueType: string; ValueName: "VibeImage.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Tasks: associate; Subkey: "Software\VibeImage\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heif"; ValueData: "VibeImage.Image"
