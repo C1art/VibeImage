@@ -61,6 +61,12 @@ pub fn encode(
                 )
                 .map_err(unencodable)?;
         }
+        Format::Heic | Format::Avif | Format::Raw => {
+            return Err(CodecError::Unencodable(format!(
+                "writing {} files isn't supported",
+                options.format.name()
+            )));
+        }
         Format::Jpeg => {
             let mut encoder =
                 JpegEncoder::new_with_quality(&mut output, options.quality.clamp(1, 100));

@@ -25,6 +25,14 @@ pub(crate) fn limits() -> Limits {
     limits
 }
 
+/// Refuses images whose pixels would take an unreasonable amount of memory.
+fn check_size(size: Size) -> Result<(), CodecError> {
+    match size.rgba_len() {
+        Some(length) if length as u64 <= MAX_DECODE_BYTES => Ok(()),
+        _ => Err(CodecError::TooLarge),
+    }
+}
+
 /// Reads a whole file, refusing ones too large to be a reasonable image.
 pub fn read_file(path: &Path) -> Result<Vec<u8>, CodecError> {
     let file = File::open(path)?;
@@ -39,23 +47,30 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, CodecError> {
 }
 
 pub fn decode_file(path: &Path) -> Result<DecodedImage, CodecError> {
-    decode(&read_file(path)?)
+    let bytes = read_file(path)?;
+    let format = Format::identify(&bytes, path).ok_or(CodecError::UnknownFormat)?;
+    decode_as(&bytes, format)
 }
 
 /// Decodes a still image, or the first frame of an animation.
 pub fn decode(bytes: &[u8]) -> Result<DecodedImage, CodecError> {
-    let format = Format::detect(bytes).ok_or(CodecError::UnknownFormat)?;
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format.to_image());
+    decode_as(
+        bytes,
+        Format::detect(bytes).ok_or(CodecError::UnknownFormat)?,
+    )
+}
+
+/// Decodes a file whose format was already [identified](Format::identify).
+pub fn decode_as(bytes: &[u8], format: Format) -> Result<DecodedImage, CodecError> {
+    let Some(image_format) = format.to_image() else {
+        return decode_with_windows(bytes, format);
+    };
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), image_format);
     reader.limits(limits());
     let mut decoder = reader.into_decoder()?;
 
     let (width, height) = decoder.dimensions();
-    let decoded_bytes = Size::new(width, height)
-        .rgba_len()
-        .ok_or(CodecError::TooLarge)?;
-    if decoded_bytes as u64 > MAX_DECODE_BYTES {
-        return Err(CodecError::TooLarge);
-    }
+    check_size(Size::new(width, height))?;
 
     // Broken metadata shouldn't keep the image itself from opening.
     let icc = decoder.icc_profile().ok().flatten();
@@ -78,4 +93,24 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedImage, CodecError> {
         format,
         metadata: Metadata::from_exif(exif),
     })
+}
+
+#[cfg(windows)]
+fn decode_with_windows(bytes: &[u8], format: Format) -> Result<DecodedImage, CodecError> {
+    let (pixels, icc) = crate::wic::decode(bytes, format, check_size)?;
+    Ok(DecodedImage {
+        pixels: match &icc {
+            Some(icc) => convert_to_srgb(pixels, icc),
+            None => pixels,
+        },
+        format,
+        metadata: Metadata::default(),
+    })
+}
+
+#[cfg(not(windows))]
+fn decode_with_windows(_: &[u8], format: Format) -> Result<DecodedImage, CodecError> {
+    Err(format
+        .windows_extension()
+        .map_or(CodecError::UnknownFormat, CodecError::ExtensionMissing))
 }

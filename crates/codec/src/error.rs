@@ -7,6 +7,8 @@ pub enum CodecError {
     Io(io::Error),
     /// The content isn't an image type we can read.
     UnknownFormat,
+    /// Windows can open this format after installing the named Microsoft Store extension.
+    ExtensionMissing(&'static str),
     /// The file or its pixels exceed what we are willing to load.
     TooLarge,
     Corrupt(String),
@@ -21,6 +23,10 @@ impl fmt::Display for CodecError {
         match self {
             Self::Io(error) => error.fmt(f),
             Self::UnknownFormat => f.write_str("this file type isn't supported"),
+            Self::ExtensionMissing(name) => write!(
+                f,
+                "Windows needs the free \"{name}\" from the Microsoft Store for this file type"
+            ),
             Self::TooLarge => f.write_str("the image is too large to open"),
             Self::Corrupt(reason) => write!(f, "the image is damaged or incomplete ({reason})"),
             Self::Unencodable(reason) => write!(f, "the image can't be saved ({reason})"),

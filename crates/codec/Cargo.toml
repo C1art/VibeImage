@@ -13,3 +13,6 @@ kamadak-exif.workspace = true
 moxcms.workspace = true
 pixels.workspace = true
 rayon.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

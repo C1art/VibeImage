@@ -4,7 +4,8 @@ use image::{ColorType, ImageDecoder, ImageReader};
 use pixels::{PixelBuffer, QuarterTurn};
 
 use crate::{
-    CodecError, EncodeOptions, Format, decode, encode, is_animated, jpeg_exif, read_file, save_file,
+    CodecError, EncodeOptions, Format, decode, decode_as, encode, is_animated, jpeg_exif,
+    read_file, save_file,
 };
 
 /// A change of orientation: mirrored left to right first, then turned.
@@ -106,13 +107,13 @@ pub fn reorient_file(
     policy: LossPolicy,
 ) -> Result<ReorientOutcome, CodecError> {
     let original = read_file(path)?;
-    let format = Format::detect(&original).ok_or(CodecError::UnknownFormat)?;
+    let format = Format::identify(&original, path).ok_or(CodecError::UnknownFormat)?;
     if is_animated(&original) {
         return Err(CodecError::Unencodable(
             "rotating animations isn't supported".into(),
         ));
     }
-    let decoded = decode(&original)?;
+    let decoded = decode_as(&original, format)?;
     let expected = change.apply(&decoded.pixels);
 
     let bytes = if format == Format::Jpeg {
@@ -132,8 +133,12 @@ pub fn reorient_file(
 }
 
 fn rewrite_losses(bytes: &[u8], format: Format) -> Result<Vec<&'static str>, CodecError> {
+    let Some(image_format) = format.to_image() else {
+        // Encoding explains that these can't be written.
+        return Ok(Vec::new());
+    };
     let mut decoder =
-        ImageReader::with_format(std::io::Cursor::new(bytes), format.to_image()).into_decoder()?;
+        ImageReader::with_format(std::io::Cursor::new(bytes), image_format).into_decoder()?;
     let mut losses = Vec::new();
     if !matches!(
         decoder.color_type(),

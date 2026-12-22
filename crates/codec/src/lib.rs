@@ -10,9 +10,11 @@ mod jpeg_exif;
 mod metadata;
 mod orient;
 mod save;
+#[cfg(windows)]
+mod wic;
 
 pub use animation::{Frame, decode_animation, is_animated};
-pub use decode::{DecodedImage, decode, decode_file, read_file};
+pub use decode::{DecodedImage, decode, decode_as, decode_file, read_file};
 pub use encode::{EncodeOptions, encode};
 pub use error::CodecError;
 pub use format::Format;

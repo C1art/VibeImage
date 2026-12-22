@@ -150,7 +150,8 @@ fn file_worker(proxy: EventLoopProxy<AppEvent>) -> io::Result<Sender<FileJob>> {
 
 fn load_image(path: &Path, gpu: &OnceLock<Gpu>) -> Result<LoadedImage, CodecError> {
     let bytes = codec::read_file(path)?;
-    let decoded = codec::decode(&bytes)?;
+    let format = Format::identify(&bytes, path).ok_or(CodecError::UnknownFormat)?;
+    let decoded = codec::decode_as(&bytes, format)?;
     let file_size = bytes.len() as u64;
     let renderer = &gpu.wait().renderer;
     let image = renderer.upload(&decoded.pixels);
