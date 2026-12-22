@@ -12,11 +12,13 @@ name = "vibeimage"
 path = "src/main.rs"
 
 [dependencies]
+arboard.workspace = true
 codec.workspace = true
 compose.workspace = true
 crossbeam-channel.workspace = true
 document.workspace = true
 egui.workspace = true
+egui-phosphor.workspace = true
 egui-wgpu.workspace = true
 egui-winit.workspace = true
 library.workspace = true
@@ -26,3 +28,7 @@ render.workspace = true
 update.workspace = true
 wgpu.workspace = true
 winit.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+rfd.workspace = true
+trash.workspace = true

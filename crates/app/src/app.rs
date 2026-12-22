@@ -1,0 +1,635 @@
+mod file_actions;
+
+use std::{
+    collections::HashMap,
+    env, io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use codec::MetadataEntry;
+use pixels::Rgba8;
+use render::{Checkerboard, ImageView, Sampling};
+use winit::{
+    application::ApplicationHandler,
+    dpi::LogicalSize,
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy},
+    keyboard::ModifiersState,
+    window::{CursorIcon, Fullscreen, Theme, Window, WindowId},
+};
+
+use crate::{
+    command::Command,
+    folder::Folder,
+    gpu::{Gpu, GpuError, WindowSurface},
+    loader::{AppEvent, LoadedImage, Loader},
+    player::Player,
+    ui::{BAR_HEIGHT, Dialog, ImageStatus, Interface, Status},
+    view::{Point, View},
+};
+
+const ZOOM_STEP: f32 = 1.25;
+const NOTICE_DURATION: Duration = Duration::from_secs(3);
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// From here on, single pixels are worth seeing as squares.
+const SHARP_FROM_SCALE: f32 = 2.0;
+const WELCOME: &str = "Drop an image here, or press Ctrl+O to open one";
+/// Makes the app report its startup time and quit; used by the startup benchmark.
+pub const BENCHMARK_VARIABLE: &str = "VIBEIMAGE_STARTUP_BENCHMARK";
+
+/// The image being looked at.
+struct Shown {
+    /// Only a display name if this isn't a file.
+    path: PathBuf,
+    is_file: bool,
+    image: LoadedImage,
+    details: Vec<MetadataEntry>,
+    view: View,
+}
+
+#[derive(Default)]
+struct Pointer {
+    position: Point,
+    dragging: bool,
+    last_click: Option<(Instant, Point)>,
+}
+
+pub struct App {
+    started: Instant,
+    benchmark: bool,
+    loader: Loader,
+    window: Option<Arc<Window>>,
+    gpu: Option<Gpu>,
+    surface: Option<WindowSurface>,
+    /// Created after the first image is on screen, so it doesn't delay it.
+    interface: Option<Interface>,
+    /// What the user asked to see; `shown` follows once it has loaded.
+    requested: Option<PathBuf>,
+    shown: Option<Shown>,
+    preloaded: HashMap<PathBuf, Option<LoadedImage>>,
+    folder: Folder,
+    message: Option<String>,
+    /// Short-lived feedback, and when it disappears.
+    notice: Option<(String, Instant)>,
+    dialog: Option<Dialog>,
+    show_info: bool,
+    pointer: Pointer,
+    modifiers: ModifiersState,
+    interface_wake: Option<Instant>,
+    failure: Option<GpuError>,
+}
+
+impl App {
+    pub fn new(
+        started: Instant,
+        path: Option<PathBuf>,
+        proxy: EventLoopProxy<AppEvent>,
+    ) -> io::Result<Self> {
+        let loader = Loader::start(&proxy)?;
+        if let Some(path) = &path {
+            loader.load(path);
+        }
+        Ok(Self {
+            started,
+            benchmark: env::var_os(BENCHMARK_VARIABLE).is_some(),
+            loader,
+            window: None,
+            gpu: None,
+            surface: None,
+            interface: None,
+            message: path.is_none().then(|| WELCOME.to_owned()),
+            requested: path,
+            shown: None,
+            preloaded: HashMap::new(),
+            folder: Folder::default(),
+            notice: None,
+            dialog: None,
+            show_info: false,
+            pointer: Pointer::default(),
+            modifiers: ModifiersState::empty(),
+            interface_wake: None,
+            failure: None,
+        })
+    }
+
+    pub fn into_result(self) -> Result<(), GpuError> {
+        self.failure.map_or(Ok(()), Err)
+    }
+
+    fn open(&mut self, path: PathBuf) {
+        self.requested = Some(path.clone());
+        match self.preloaded.remove(&path) {
+            Some(Some(image)) => self.show(path, image, true),
+            // Already being loaded in the background.
+            Some(None) => {}
+            None => self.loader.load(&path),
+        }
+    }
+
+    fn show(&mut self, path: PathBuf, image: LoadedImage, is_file: bool) {
+        if is_file && self.folder.position(&path).is_none() {
+            self.loader.list_folder(&path);
+        }
+        let replaced = self.shown.replace(Shown {
+            view: View::new(image.gpu.size(), self.viewport()),
+            details: image.metadata.entries(),
+            image,
+            is_file,
+            path,
+        });
+        self.update_title();
+        if let Some(replaced) = replaced.filter(|replaced| replaced.is_file)
+            && !self.is_shown(&replaced.path)
+        {
+            self.preloaded.insert(replaced.path, Some(replaced.image));
+        }
+        self.message = None;
+        self.preload_neighbors();
+        self.request_redraw();
+    }
+
+    fn is_shown(&self, path: &Path) -> bool {
+        self.shown.as_ref().is_some_and(|shown| shown.path == path)
+    }
+
+    fn update_title(&self) {
+        let Some(window) = &self.window else { return };
+        match self.shown.as_ref().and_then(|shown| shown.path.file_name()) {
+            Some(name) => window.set_title(&format!("{} - VibeImage", name.to_string_lossy())),
+            None => window.set_title("VibeImage"),
+        }
+    }
+
+    fn notify(&mut self, text: String) {
+        self.notice = Some((text, Instant::now() + NOTICE_DURATION));
+    }
+
+    fn preload_neighbors(&mut self) {
+        let Some(shown) = self.shown.as_ref().filter(|shown| shown.is_file) else {
+            return;
+        };
+        let neighbors: Vec<PathBuf> = [1, -1]
+            .into_iter()
+            .filter_map(|step| self.folder.neighbor(&shown.path, step))
+            .map(Path::to_owned)
+            .collect();
+        self.preloaded.retain(|path, _| neighbors.contains(path));
+        for path in neighbors {
+            if !self.preloaded.contains_key(&path) {
+                self.loader.preload(&path);
+                self.preloaded.insert(path, None);
+            }
+        }
+    }
+
+    fn browse(&mut self, step: isize) {
+        let current = self
+            .requested
+            .as_deref()
+            .or(self.shown.as_ref().map(|shown| shown.path.as_path()));
+        let neighbor = current.and_then(|path| self.folder.neighbor(path, step));
+        if let Some(path) = neighbor.map(Path::to_owned) {
+            self.open(path);
+        }
+    }
+
+    fn run(&mut self, command: Command) {
+        match command {
+            Command::Next => self.browse(1),
+            Command::Previous => self.browse(-1),
+            Command::ToggleInfo => self.show_info = !self.show_info,
+            Command::ToggleFullscreen => self.set_fullscreen(!self.is_fullscreen()),
+            Command::LeaveFullscreen => self.set_fullscreen(false),
+            Command::TogglePlayback => {
+                if let Some(player) = self.shown.as_mut().and_then(|s| s.image.player.as_mut()) {
+                    player.toggle_paused();
+                }
+            }
+            _ if self.run_file_command(command) => {}
+            _ => {
+                if let Some(Shown { view, .. }) = &mut self.shown {
+                    change_view(view, command);
+                }
+            }
+        }
+        self.request_redraw();
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|window| window.fullscreen().is_some())
+    }
+
+    fn set_fullscreen(&self, on: bool) {
+        if let Some(window) = &self.window {
+            window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+        }
+    }
+
+    fn request_redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    /// The part of the window that belongs to the image.
+    fn viewport(&self) -> [f32; 2] {
+        let Some(window) = &self.window else {
+            return [1.0, 1.0];
+        };
+        let size = window.inner_size();
+        let bar = if self.is_fullscreen() {
+            0.0
+        } else {
+            (BAR_HEIGHT * window.scale_factor() as f32).round()
+        };
+        [
+            (size.width as f32).max(1.0),
+            (size.height as f32 - bar).max(1.0),
+        ]
+    }
+
+    fn update_viewport(&mut self) {
+        let viewport = self.viewport();
+        if let Some(shown) = &mut self.shown {
+            shown.view.set_viewport(viewport);
+        }
+    }
+
+    fn draw(&mut self, event_loop: &ActiveEventLoop) {
+        self.update_viewport();
+        let (Some(window), Some(gpu)) = (self.window.clone(), self.gpu.clone()) else {
+            return;
+        };
+        if let Some(shown) = &mut self.shown
+            && let Some(player) = &mut shown.image.player
+            && let Some(frame) = player.advance(Instant::now())
+        {
+            shown.image.gpu = frame;
+        }
+        let commands = self.update_interface(&gpu, &window);
+
+        let Some(surface) = &mut self.surface else {
+            return;
+        };
+        let Some(frame) = surface.next_frame(&gpu) else {
+            return;
+        };
+        let dark = window.theme() != Some(Theme::Light);
+        let size = surface.size();
+        let pixel_size = [size[0] as u32, size[1] as u32];
+        if let Some(shown) = &self.shown {
+            let view = image_view(&shown.view, size, window.scale_factor() as f32, dark);
+            gpu.renderer.set_view(&shown.image.gpu, &view);
+        }
+
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        if let Some(interface) = &mut self.interface {
+            interface.prepare(&gpu, &mut encoder, pixel_size);
+        }
+        {
+            let target = frame.texture.create_view(&Default::default());
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("window"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(background(dark)),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            if let Some(shown) = &self.shown {
+                gpu.renderer.draw(&mut pass, &shown.image.gpu);
+            }
+            if let Some(interface) = &self.interface {
+                interface.draw(&mut pass, pixel_size);
+            }
+        }
+        gpu.queue.submit([encoder.finish()]);
+        window.pre_present_notify();
+        gpu.queue.present(frame);
+        if let Some(interface) = &mut self.interface {
+            interface.finish_frame();
+        } else {
+            self.after_first_frame(event_loop, &gpu, &window);
+        }
+        for command in commands {
+            self.run(command);
+        }
+    }
+
+    fn after_first_frame(&mut self, event_loop: &ActiveEventLoop, gpu: &Gpu, window: &Window) {
+        window.set_visible(true);
+        if self.benchmark {
+            println!("{}", self.started.elapsed().as_micros());
+            event_loop.exit();
+            return;
+        }
+        self.interface = Some(Interface::new(gpu, window));
+        window.request_redraw();
+    }
+
+    fn update_interface(&mut self, gpu: &Gpu, window: &Arc<Window>) -> Vec<Command> {
+        let show_bar = !self.is_fullscreen();
+        self.notice.take_if(|(_, end)| *end <= Instant::now());
+        let Some(interface) = &mut self.interface else {
+            return Vec::new();
+        };
+        let image = self.shown.as_ref().map(|shown| ImageStatus {
+            path: &shown.path,
+            size: shown.image.gpu.size(),
+            format: shown.image.format,
+            file_size: shown.image.file_size,
+            details: &shown.details,
+            place: self
+                .folder
+                .position(&shown.path)
+                .map(|position| (position + 1, self.folder.len())),
+            zoom: shown.view.scale(),
+            is_fit: shown.view.is_fit(),
+            is_file: shown.is_file,
+            is_reoriented: shown.view.is_reoriented(),
+            paused: shown.image.player.as_ref().and_then(Player::paused),
+        });
+        let status = Status {
+            image,
+            message: self.message.as_deref(),
+            notice: self.notice.as_ref().map(|(text, _)| text.as_str()),
+            show_info: self.show_info,
+            show_bar,
+        };
+        let (commands, repaint_after) =
+            interface.update(gpu, window, &status, self.dialog.as_mut());
+        self.interface_wake = Instant::now().checked_add(repaint_after);
+        commands
+    }
+
+    /// There is something to show, or nothing that is worth waiting for.
+    fn is_ready_to_appear(&self) -> bool {
+        self.surface.is_some() && (self.shown.is_some() || self.message.is_some())
+    }
+
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: GpuError) {
+        self.failure = Some(error);
+        event_loop.exit();
+    }
+
+    fn on_mouse_button(&mut self, state: ElementState, button: MouseButton) {
+        match (button, state) {
+            (MouseButton::Left, ElementState::Pressed) => {
+                let now = Instant::now();
+                let position = self.pointer.position;
+                let is_double = self.pointer.last_click.is_some_and(|(time, place)| {
+                    now - time < DOUBLE_CLICK
+                        && (0..2).all(|axis| (place[axis] - position[axis]).abs() < 6.0)
+                });
+                self.pointer.dragging = !is_double;
+                self.pointer.last_click = (!is_double).then_some((now, position));
+                if is_double && let Some(shown) = &mut self.shown {
+                    shown.view.toggle_actual_size(position);
+                    self.request_redraw();
+                }
+            }
+            (MouseButton::Left, ElementState::Released) => self.pointer.dragging = false,
+            (MouseButton::Back, ElementState::Pressed) => self.browse(-1),
+            (MouseButton::Forward, ElementState::Pressed) => self.browse(1),
+            _ => {}
+        }
+        self.update_cursor();
+    }
+
+    fn on_cursor_moved(&mut self, position: Point) {
+        let previous = self.pointer.position;
+        self.pointer.position = position;
+        if self.pointer.dragging
+            && let Some(shown) = &mut self.shown
+        {
+            shown
+                .view
+                .pan([position[0] - previous[0], position[1] - previous[1]]);
+            self.request_redraw();
+        }
+    }
+
+    fn on_scroll(&mut self, delta: MouseScrollDelta) {
+        let steps = match delta {
+            MouseScrollDelta::LineDelta(_, y) => y,
+            MouseScrollDelta::PixelDelta(delta) => delta.y as f32 / 60.0,
+        };
+        if let Some(shown) = &mut self.shown {
+            shown
+                .view
+                .zoom_by(ZOOM_STEP.powf(steps), self.pointer.position);
+            self.request_redraw();
+        }
+    }
+
+    fn update_cursor(&self) {
+        if let Some(window) = &self.window {
+            let grabbing =
+                self.pointer.dragging && self.shown.as_ref().is_some_and(|s| s.view.can_pan());
+            window.set_cursor(if grabbing {
+                CursorIcon::Grabbing
+            } else {
+                CursorIcon::Default
+            });
+        }
+    }
+}
+
+impl ApplicationHandler<AppEvent> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        // Hidden until the first frame is ready, which avoids a flash of empty window.
+        let attributes = Window::default_attributes()
+            .with_title("VibeImage")
+            .with_inner_size(LogicalSize::new(1200.0, 800.0))
+            .with_min_inner_size(LogicalSize::new(520.0, 320.0))
+            .with_visible(false);
+        match event_loop.create_window(attributes) {
+            Ok(window) => self.window = Some(Arc::new(window)),
+            Err(error) => self.fail(event_loop, GpuError::Surface(error.to_string())),
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
+        match event {
+            AppEvent::GpuReady(Err(error)) => return self.fail(event_loop, error),
+            AppEvent::GpuReady(Ok(gpu)) => {
+                let Some(window) = self.window.clone() else {
+                    return;
+                };
+                match WindowSurface::new(&gpu, window) {
+                    Ok(surface) => self.surface = Some(surface),
+                    Err(error) => return self.fail(event_loop, error),
+                }
+                self.gpu = Some(gpu);
+            }
+            AppEvent::ImageLoaded { path, result } => {
+                if self.requested.as_ref() == Some(&path) {
+                    self.preloaded.remove(&path);
+                    match result {
+                        Ok(image) => self.show(path, image, true),
+                        Err(error) => {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            self.message = Some(format!("Can't open {name}: {error}"));
+                            self.shown = None;
+                            if self.folder.position(&path).is_none() {
+                                self.loader.list_folder(&path);
+                            }
+                        }
+                    }
+                } else if let (Some(waiting), Ok(image)) = (self.preloaded.get_mut(&path), result) {
+                    *waiting = Some(image);
+                } else {
+                    // Failed or outdated; if the user goes there, it is loaded again.
+                    self.preloaded.remove(&path);
+                }
+            }
+            AppEvent::FileTask(result) => self.on_file_result(result),
+            AppEvent::FolderListed { path, folder } => {
+                if self.requested.as_ref() == Some(&path) {
+                    self.folder = folder;
+                    self.preload_neighbors();
+                }
+            }
+        }
+        if self.interface.is_some() {
+            self.request_redraw();
+        } else if self.is_ready_to_appear() {
+            // Hidden windows get no redraw events, so the first frame is drawn directly.
+            self.draw(event_loop);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        if let Some(interface) = &mut self.interface
+            && !matches!(event, WindowEvent::RedrawRequested)
+            && interface.on_window_event(&window, &event).repaint
+        {
+            window.request_redraw();
+        }
+        let interface_has_pointer = self
+            .interface
+            .as_ref()
+            .is_some_and(Interface::wants_pointer);
+        let interface_has_keyboard = self
+            .interface
+            .as_ref()
+            .is_some_and(Interface::wants_keyboard);
+
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::RedrawRequested => self.draw(event_loop),
+            WindowEvent::Resized(size) => {
+                if let (Some(surface), Some(gpu)) = (&mut self.surface, &self.gpu) {
+                    surface.resize(gpu, size);
+                }
+                self.request_redraw();
+            }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::DroppedFile(path) => self.open(path),
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state.is_pressed() && !interface_has_keyboard && self.dialog.is_none() =>
+            {
+                if let Some(command) = Command::from_key(&event, self.modifiers) {
+                    self.run(command);
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.on_cursor_moved([position.x as f32, position.y as f32]);
+            }
+            WindowEvent::MouseInput { state, button, .. }
+                if !interface_has_pointer || !state.is_pressed() =>
+            {
+                self.on_mouse_button(state, button);
+            }
+            WindowEvent::MouseWheel { delta, .. } if !interface_has_pointer => {
+                self.on_scroll(delta);
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let animation = self
+            .shown
+            .as_ref()
+            .and_then(|shown| shown.image.player.as_ref()?.next_wake());
+        let notice = self.notice.as_ref().map(|(_, end)| *end);
+        let wake = [animation, self.interface_wake, notice]
+            .into_iter()
+            .flatten()
+            .min();
+        match wake {
+            Some(time) if time <= Instant::now() => {
+                self.interface_wake = None;
+                self.request_redraw();
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
+            Some(time) => event_loop.set_control_flow(ControlFlow::WaitUntil(time)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+}
+
+fn change_view(view: &mut View, command: Command) {
+    let center = view.center();
+    match command {
+        Command::ZoomIn => view.zoom_by(ZOOM_STEP, center),
+        Command::ZoomOut => view.zoom_by(1.0 / ZOOM_STEP, center),
+        Command::Fit => view.fit(),
+        Command::ActualSize => view.zoom_to(1.0, center),
+        Command::RotateClockwise => view.rotate_clockwise(),
+        Command::RotateCounterclockwise => view.rotate_counterclockwise(),
+        Command::FlipHorizontally => view.flip_horizontally(),
+        Command::FlipVertically => view.flip_vertically(),
+        _ => {}
+    }
+}
+
+fn image_view(view: &View, target_size: [f32; 2], scale_factor: f32, dark: bool) -> ImageView {
+    let placement = view.placement();
+    let gray = |value| Rgba8([value, value, value, 255]);
+    let (light_cell, dark_cell) = if dark { (52, 40) } else { (255, 229) };
+    ImageView {
+        axis_x: placement.axis_x,
+        axis_y: placement.axis_y,
+        origin: placement.origin,
+        target_size,
+        sampling: if view.scale() >= SHARP_FROM_SCALE {
+            Sampling::Sharp
+        } else {
+            Sampling::Smooth
+        },
+        checkerboard: Checkerboard {
+            cell: 8.0 * scale_factor,
+            light: gray(light_cell),
+            dark: gray(dark_cell),
+        },
+    }
+}
+
+fn background(dark: bool) -> wgpu::Color {
+    let level = if dark { 0.085 } else { 0.94 };
+    wgpu::Color {
+        r: level,
+        g: level,
+        b: level,
+        a: 1.0,
+    }
+}

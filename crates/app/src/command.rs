@@ -1,0 +1,77 @@
+use winit::{
+    event::KeyEvent,
+    keyboard::{Key, ModifiersState, NamedKey},
+};
+
+/// Something the user can ask for with a key or a button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Open,
+    SaveOrientation,
+    CopyImage,
+    CopyPath,
+    Paste,
+    Rename,
+    Delete,
+    ShowInFolder,
+    ConfirmDialog,
+    CancelDialog,
+    Next,
+    Previous,
+    ZoomIn,
+    ZoomOut,
+    Fit,
+    ActualSize,
+    RotateClockwise,
+    RotateCounterclockwise,
+    FlipHorizontally,
+    FlipVertically,
+    ToggleFullscreen,
+    LeaveFullscreen,
+    ToggleInfo,
+    TogglePlayback,
+}
+
+impl Command {
+    pub fn from_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Self> {
+        if modifiers.alt_key() || modifiers.super_key() {
+            return None;
+        }
+        if modifiers.control_key() {
+            return match event.logical_key.as_ref() {
+                Key::Character("+" | "=") => Some(Self::ZoomIn),
+                Key::Character("-") => Some(Self::ZoomOut),
+                Key::Character("0") => Some(Self::Fit),
+                Key::Character("1") => Some(Self::ActualSize),
+                Key::Character("o") => Some(Self::Open),
+                Key::Character("s") => Some(Self::SaveOrientation),
+                Key::Character("c") => Some(Self::CopyImage),
+                Key::Character("C") => Some(Self::CopyPath),
+                Key::Character("v") => Some(Self::Paste),
+                Key::Character("e") => Some(Self::ShowInFolder),
+                _ => None,
+            };
+        }
+        let command = match event.logical_key.as_ref() {
+            Key::Named(NamedKey::ArrowRight | NamedKey::PageDown) => Self::Next,
+            Key::Named(NamedKey::ArrowLeft | NamedKey::PageUp) => Self::Previous,
+            Key::Named(NamedKey::Space) => Self::TogglePlayback,
+            Key::Named(NamedKey::F2) => Self::Rename,
+            Key::Named(NamedKey::Delete) => Self::Delete,
+            Key::Named(NamedKey::F11) => Self::ToggleFullscreen,
+            Key::Named(NamedKey::Escape) => Self::LeaveFullscreen,
+            Key::Character("+" | "=") => Self::ZoomIn,
+            Key::Character("-") => Self::ZoomOut,
+            Key::Character("0") => Self::Fit,
+            Key::Character("1") => Self::ActualSize,
+            Key::Character("r") => Self::RotateClockwise,
+            Key::Character("R") => Self::RotateCounterclockwise,
+            Key::Character("h") => Self::FlipHorizontally,
+            Key::Character("v") => Self::FlipVertically,
+            Key::Character("f") => Self::ToggleFullscreen,
+            Key::Character("i") => Self::ToggleInfo,
+            _ => return None,
+        };
+        Some(command)
+    }
+}

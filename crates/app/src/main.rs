@@ -1,1 +1,37 @@
-fn main() {}
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod command;
+mod files;
+mod folder;
+mod gpu;
+mod loader;
+mod platform;
+mod player;
+mod ui;
+mod view;
+
+use std::{env, path::PathBuf, process::ExitCode, time::Instant};
+
+use winit::event_loop::EventLoop;
+
+use app::App;
+
+fn main() -> ExitCode {
+    let started = Instant::now();
+    let path = env::args_os().nth(1).map(PathBuf::from);
+    match run(started, path) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("VibeImage: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(started: Instant, path: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+    let event_loop = EventLoop::with_user_event().build()?;
+    let mut app = App::new(started, path, event_loop.create_proxy())?;
+    event_loop.run_app(&mut app)?;
+    app.into_result().map_err(Into::into)
+}

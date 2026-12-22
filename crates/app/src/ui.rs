@@ -1,0 +1,435 @@
+mod dialog;
+
+use std::{path::Path, sync::Arc};
+
+use codec::{Format, MetadataEntry};
+use egui::{Align, Color32, Context, FontData, FontDefinitions, FontFamily, Layout, RichText, Ui};
+use egui_phosphor::regular as icon;
+use pixels::Size;
+use winit::{event::WindowEvent, window::Window};
+
+use crate::{command::Command, gpu::Gpu, gpu::SURFACE_FORMAT};
+
+pub use dialog::Dialog;
+
+/// Height of the bottom bar in logical points.
+pub const BAR_HEIGHT: f32 = 44.0;
+
+/// What the interface shows about the current image.
+#[derive(Debug)]
+pub struct ImageStatus<'a> {
+    pub path: &'a Path,
+    pub size: Size,
+    pub format: Format,
+    pub file_size: u64,
+    pub details: &'a [MetadataEntry],
+    /// Position in the folder, counted from one, and the number of images.
+    pub place: Option<(usize, usize)>,
+    pub zoom: f32,
+    pub is_fit: bool,
+    /// False for pasted images.
+    pub is_file: bool,
+    /// Rotated or flipped compared to the file.
+    pub is_reoriented: bool,
+    /// `None` for still images.
+    pub paused: Option<bool>,
+}
+
+#[derive(Debug)]
+pub struct Status<'a> {
+    pub image: Option<ImageStatus<'a>>,
+    pub message: Option<&'a str>,
+    pub notice: Option<&'a str>,
+    pub show_info: bool,
+    pub show_bar: bool,
+}
+
+/// The interface drawn over the image.
+pub struct Interface {
+    context: Context,
+    input: egui_winit::State,
+    renderer: egui_wgpu::Renderer,
+    pixels_per_point: f32,
+    primitives: Vec<egui::ClippedPrimitive>,
+    freed_textures: Vec<egui::TextureId>,
+}
+
+impl Interface {
+    pub fn new(gpu: &Gpu, window: &Window) -> Self {
+        let context = Context::default();
+        context.options_mut(|options| options.zoom_with_keyboard = false);
+        context.set_fonts(fonts());
+        let input = egui_winit::State::new(
+            context.clone(),
+            egui::ViewportId::ROOT,
+            window,
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            Some(gpu.device.limits().max_texture_dimension_2d as usize),
+        );
+        Self {
+            context,
+            input,
+            renderer: egui_wgpu::Renderer::new(
+                &gpu.device,
+                SURFACE_FORMAT,
+                egui_wgpu::RendererOptions::default(),
+            ),
+            pixels_per_point: 1.0,
+            primitives: Vec::new(),
+            freed_textures: Vec::new(),
+        }
+    }
+
+    pub fn on_window_event(
+        &mut self,
+        window: &Window,
+        event: &WindowEvent,
+    ) -> egui_winit::EventResponse {
+        self.input.on_window_event(window, event)
+    }
+
+    pub fn wants_pointer(&self) -> bool {
+        self.context.egui_wants_pointer_input()
+    }
+
+    pub fn wants_keyboard(&self) -> bool {
+        self.context.egui_wants_keyboard_input()
+    }
+
+    /// Lays out the interface and returns what the user clicked.
+    pub fn update(
+        &mut self,
+        gpu: &Gpu,
+        window: &Arc<Window>,
+        status: &Status<'_>,
+        mut dialog: Option<&mut Dialog>,
+    ) -> (Vec<Command>, std::time::Duration) {
+        let mut commands = Vec::new();
+        let input = self.input.take_egui_input(window);
+        let mut output = self.context.run_ui(input, |ui| {
+            show(ui, status, &mut commands);
+            if let Some(dialog) = dialog.as_deref_mut() {
+                dialog::show(ui.ctx(), dialog, &mut commands);
+            }
+        });
+        self.input
+            .handle_platform_output(window, output.platform_output);
+        for (id, deltas) in std::mem::take(&mut output.textures_delta.set) {
+            for delta in &deltas {
+                self.renderer
+                    .update_texture(&gpu.device, &gpu.queue, id, delta);
+            }
+        }
+        self.freed_textures = std::mem::take(&mut output.textures_delta.free)
+            .into_iter()
+            .collect();
+        self.pixels_per_point = output.pixels_per_point;
+        self.primitives = self
+            .context
+            .tessellate(output.shapes, output.pixels_per_point);
+        let repaint_after = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(std::time::Duration::MAX, |viewport| viewport.repaint_delay);
+        (commands, repaint_after)
+    }
+
+    pub fn prepare(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, size: [u32; 2]) {
+        let screen = self.screen(size);
+        self.renderer
+            .update_buffers(&gpu.device, &gpu.queue, encoder, &self.primitives, &screen);
+    }
+
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'static>, size: [u32; 2]) {
+        self.renderer
+            .render(pass, &self.primitives, &self.screen(size));
+    }
+
+    pub fn finish_frame(&mut self) {
+        for id in self.freed_textures.drain(..) {
+            self.renderer.free_texture(&id);
+        }
+    }
+
+    fn screen(&self, size_in_pixels: [u32; 2]) -> egui_wgpu::ScreenDescriptor {
+        egui_wgpu::ScreenDescriptor {
+            size_in_pixels,
+            pixels_per_point: self.pixels_per_point,
+        }
+    }
+}
+
+/// Prefers the Windows interface font, which also covers more languages.
+fn fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    if let Some(folder) = std::env::var_os("WINDIR")
+        && let Ok(bytes) = std::fs::read(Path::new(&folder).join("Fonts").join("segoeui.ttf"))
+    {
+        fonts
+            .font_data
+            .insert("system".into(), Arc::new(FontData::from_owned(bytes)));
+        if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
+            family.insert(0, "system".into());
+        }
+    }
+    fonts
+}
+
+fn show(ui: &mut Ui, status: &Status<'_>, commands: &mut Vec<Command>) {
+    if status.show_bar {
+        egui::Panel::bottom("bar")
+            .exact_size(BAR_HEIGHT)
+            .show(ui, |ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let open = "Open (Ctrl+O)";
+                    button(commands, ui, icon::FOLDER_OPEN, open, false, Command::Open);
+                    if let Some(image) = &status.image {
+                        show_bar(ui, image, status.show_info, commands);
+                    }
+                });
+            });
+    }
+    if let (true, Some(image)) = (status.show_info, &status.image) {
+        show_info(ui.ctx(), image);
+    }
+    if let Some(notice) = status.notice {
+        egui::Area::new(egui::Id::unique("notice"))
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -BAR_HEIGHT - 16.0])
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(notice));
+            });
+    }
+    if let Some(message) = status.message {
+        egui::Area::new(egui::Id::unique("message"))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, -BAR_HEIGHT / 2.0])
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                ui.label(RichText::new(message).size(17.0).color(Color32::GRAY));
+            });
+    }
+}
+
+fn show_bar(ui: &mut Ui, image: &ImageStatus<'_>, info_shown: bool, commands: &mut Vec<Command>) {
+    button(
+        commands,
+        ui,
+        icon::CARET_LEFT,
+        "Previous (Left)",
+        false,
+        Command::Previous,
+    );
+    button(
+        commands,
+        ui,
+        icon::CARET_RIGHT,
+        "Next (Right)",
+        false,
+        Command::Next,
+    );
+    ui.separator();
+    button(
+        commands,
+        ui,
+        icon::ARROW_COUNTER_CLOCKWISE,
+        "Rotate left (Shift+R)",
+        false,
+        Command::RotateCounterclockwise,
+    );
+    button(
+        commands,
+        ui,
+        icon::ARROW_CLOCKWISE,
+        "Rotate right (R)",
+        false,
+        Command::RotateClockwise,
+    );
+    button(
+        commands,
+        ui,
+        icon::FLIP_HORIZONTAL,
+        "Flip horizontally (H)",
+        false,
+        Command::FlipHorizontally,
+    );
+    button(
+        commands,
+        ui,
+        icon::FLIP_VERTICAL,
+        "Flip vertically (V)",
+        false,
+        Command::FlipVertically,
+    );
+    if image.is_file && image.is_reoriented {
+        let save = egui::Button::new(format!("{} Save rotation", icon::FLOPPY_DISK)).selected(true);
+        if ui
+            .add(save)
+            .on_hover_text("Save to the file (Ctrl+S)")
+            .clicked()
+        {
+            commands.push(Command::SaveOrientation);
+        }
+    }
+    if let Some(paused) = image.paused {
+        ui.separator();
+        let (icon, hint) = if paused {
+            (icon::PLAY, "Play (Space)")
+        } else {
+            (icon::PAUSE, "Pause (Space)")
+        };
+        button(commands, ui, icon, hint, false, Command::TogglePlayback);
+    }
+
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        button(
+            commands,
+            ui,
+            icon::CORNERS_OUT,
+            "Fullscreen (F11)",
+            false,
+            Command::ToggleFullscreen,
+        );
+        button(
+            commands,
+            ui,
+            icon::INFO,
+            "Image details (I)",
+            info_shown,
+            Command::ToggleInfo,
+        );
+        if image.is_file {
+            show_menu(ui, commands);
+        }
+        ui.separator();
+        button(
+            commands,
+            ui,
+            icon::PLUS,
+            "Zoom in (+)",
+            false,
+            Command::ZoomIn,
+        );
+        let zoom = RichText::new(format!("{:.0}%", image.zoom * 100.0));
+        let zoom_command = if image.is_fit {
+            Command::ActualSize
+        } else {
+            Command::Fit
+        };
+        if ui
+            .add(
+                egui::Button::new(zoom)
+                    .frame(false)
+                    .min_size([48.0, 30.0].into()),
+            )
+            .on_hover_text("Switch between fit (0) and 100% (1)")
+            .clicked()
+        {
+            commands.push(zoom_command);
+        }
+        button(
+            commands,
+            ui,
+            icon::MINUS,
+            "Zoom out (-)",
+            false,
+            Command::ZoomOut,
+        );
+        ui.separator();
+        if let Some((position, count)) = image.place {
+            ui.label(RichText::new(format!("{position} / {count}")).weak());
+        }
+        let name = image.path.file_name().unwrap_or_default().to_string_lossy();
+        ui.with_layout(
+            Layout::centered_and_justified(egui::Direction::LeftToRight),
+            |ui| {
+                ui.add(egui::Label::new(name).truncate().selectable(false));
+            },
+        );
+    });
+}
+
+fn show_menu(ui: &mut Ui, commands: &mut Vec<Command>) {
+    let label = RichText::new(icon::DOTS_THREE).size(18.0);
+    ui.menu_button(label, |ui| {
+        ui.set_min_width(210.0);
+        let mut item = |ui: &mut Ui, text: &str, shortcut: &str, command: Command| {
+            if ui
+                .add(egui::Button::new(text).shortcut_text(shortcut))
+                .clicked()
+            {
+                commands.push(command);
+                ui.close();
+            }
+        };
+        item(ui, "Copy image", "Ctrl+C", Command::CopyImage);
+        item(ui, "Copy path", "Ctrl+Shift+C", Command::CopyPath);
+        item(ui, "Paste image", "Ctrl+V", Command::Paste);
+        ui.separator();
+        item(ui, "Show in Explorer", "Ctrl+E", Command::ShowInFolder);
+        item(ui, "Rename", "F2", Command::Rename);
+        item(ui, "Delete", "Del", Command::Delete);
+    });
+}
+
+fn button(
+    commands: &mut Vec<Command>,
+    ui: &mut Ui,
+    icon: &str,
+    hint: &str,
+    selected: bool,
+    command: Command,
+) {
+    let label = RichText::new(icon).size(18.0);
+    let button = egui::Button::selectable(selected, label).min_size([32.0, 30.0].into());
+    if ui.add(button).on_hover_text(hint).clicked() {
+        commands.push(command);
+    }
+}
+
+fn show_info(context: &Context, image: &ImageStatus<'_>) {
+    egui::Window::new("Image details")
+        .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
+        .collapsible(false)
+        .resizable(false)
+        .title_bar(false)
+        .show(context, |ui| {
+            egui::Grid::new("details")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    let Size { width, height } = image.size;
+                    let megapixels = f64::from(width) * f64::from(height) / 1e6;
+                    row(
+                        ui,
+                        "Size",
+                        &format!("{width} × {height} ({megapixels:.1} MP)"),
+                    );
+                    row(ui, "Format", image.format.name());
+                    row(ui, "File size", &readable_bytes(image.file_size));
+                    if let Some(folder) = image.path.parent().filter(|p| p.is_absolute()) {
+                        row(ui, "Folder", &folder.to_string_lossy());
+                    }
+                    for entry in image.details {
+                        row(ui, entry.label, &entry.value);
+                    }
+                });
+        });
+}
+
+fn row(ui: &mut Ui, label: &str, value: &str) {
+    ui.label(RichText::new(label).weak());
+    ui.add(egui::Label::new(value).truncate());
+    ui.end_row();
+}
+
+fn readable_bytes(bytes: u64) -> String {
+    let bytes = bytes as f64;
+    match bytes {
+        ..1e3 => format!("{bytes} bytes"),
+        ..1e6 => format!("{:.0} KB", bytes / 1e3),
+        ..1e9 => format!("{:.1} MB", bytes / 1e6),
+        _ => format!("{:.2} GB", bytes / 1e9),
+    }
+}

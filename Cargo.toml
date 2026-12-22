@@ -18,9 +18,11 @@ pixels = { path = "crates/pixels" }
 render = { path = "crates/render" }
 update = { path = "crates/update" }
 
+arboard = { version = "3.7", default-features = false, features = ["image-data"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 crossbeam-channel = "0.5"
-egui = "0.38"
+egui = { version = "0.38", features = ["default_fonts"] }
+egui-phosphor = "0.15"
 egui-wgpu = { version = "0.38", default-features = false }
 egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "x11"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "rayon", "tiff", "webp"] }
@@ -28,9 +30,15 @@ kamadak-exif = "0.6"
 moxcms = "0.8"
 pollster = "0.4"
 rayon = "1.12"
+rfd = { version = "0.18", default-features = false }
+trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
 wgpu = { version = "30", default-features = false, features = ["dx12", "std", "vulkan", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+# Image decoding is too slow to work with when unoptimized.
+[profile.dev.package."*"]
+opt-level = 2
