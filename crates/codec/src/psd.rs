@@ -189,6 +189,11 @@ fn read_planes(
                 .map(|_| {
                     let mut plane = new_plane();
                     for length in lengths.by_ref().take(height) {
+                        // Two bytes describe at most 128 values. Without this, tiny files could
+                        // claim to be huge images.
+                        if length * 64 < row_length {
+                            return Err(truncated());
+                        }
                         unpack_row(reader.take(length)?, row_length, &mut row);
                         to_8_bits(&row, &mut plane);
                     }
@@ -279,5 +284,12 @@ mod tests {
         for length in 0..good.len() {
             assert!(decode(&good[..length], |_| Ok(())).is_err(), "{length}");
         }
+    }
+
+    #[test]
+    fn tiny_files_can_not_claim_to_be_huge() {
+        let mut huge = file(3, 3, &[], &[0, 1, 0, 0, 0, 0, 0, 0]);
+        huge[18..22].copy_from_slice(&100_000_u32.to_be_bytes());
+        assert!(decode(&huge, |_| Ok(())).is_err());
     }
 }

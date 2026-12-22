@@ -99,6 +99,13 @@ pub(crate) fn orientation(jpeg: &[u8]) -> Option<u16> {
         .read_u16(tiff, directory.orientation_value(tiff)?)
 }
 
+/// Unlinks the second directory, which describes the embedded preview.
+pub(crate) fn remove_thumbnail(tiff: &mut [u8]) {
+    if let Some(directory) = Directory::find(tiff) {
+        tiff[directory.entries().end..directory.end()].fill(0);
+    }
+}
+
 pub(crate) fn with_orientation(jpeg: &[u8], value: u16) -> Result<Vec<u8>, CodecError> {
     let Some(range) = find_exif(jpeg) else {
         return insert_exif(jpeg, value);
@@ -207,4 +214,25 @@ fn segments(jpeg: &[u8]) -> impl Iterator<Item = Segment> + '_ {
             content: start..end,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removing_the_preview_keeps_the_main_directory() {
+        // One entry each: the camera in the first directory, the compression in the second.
+        let mut tiff = b"II\x2a\0\x08\0\0\0\x01\0\x10\x01\x02\0\x04\0\0\0Cam\0".to_vec();
+        tiff.extend(26_u32.to_le_bytes());
+        tiff.extend(b"\x01\0\x03\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0");
+        let fields = |tiff: &[u8]| {
+            let exif = exif::Reader::new().read_raw(tiff.to_vec()).unwrap();
+            let tags: Vec<_> = exif.fields().map(|field| field.tag).collect();
+            tags
+        };
+        assert_eq!(fields(&tiff), [exif::Tag::Model, exif::Tag::Compression]);
+        remove_thumbnail(&mut tiff);
+        assert_eq!(fields(&tiff), [exif::Tag::Model]);
+    }
 }

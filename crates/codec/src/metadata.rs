@@ -1,6 +1,8 @@
 use exif::{In, Tag};
 use image::metadata::Orientation;
 
+use crate::jpeg_exif;
+
 /// Tags worth showing, in display order.
 const SHOWN_TAGS: [(Tag, &str); 12] = [
     (Tag::DateTimeOriginal, "Taken"),
@@ -23,9 +25,17 @@ pub struct MetadataEntry {
     pub value: String,
 }
 
+impl MetadataEntry {
+    /// Every label that can occur, so that they can be translated.
+    pub fn labels() -> impl Iterator<Item = &'static str> {
+        SHOWN_TAGS.iter().map(|(_, label)| *label)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Metadata {
-    /// Orientation is already removed, because decoded pixels are upright.
+    /// Without orientation, because decoded pixels are upright, and without the preview image,
+    /// which would show the original instead of the edited picture.
     pub(crate) exif: Option<Vec<u8>>,
 }
 
@@ -34,6 +44,7 @@ impl Metadata {
         Self {
             exif: exif.map(|mut exif| {
                 let _ = Orientation::remove_from_exif_chunk(&mut exif);
+                jpeg_exif::remove_thumbnail(&mut exif);
                 exif
             }),
         }
