@@ -1,3 +1,5 @@
+use std::f32::consts::{FRAC_PI_2, TAU};
+
 use pixels::Size;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +24,25 @@ impl Point {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlipAxis {
+    Horizontal,
+    Vertical,
+}
+
+/// The same angle between minus and plus half a turn.
+pub fn normalized(radians: f32) -> f32 {
+    let turns = radians / TAU;
+    let result = (turns - turns.round()) * TAU;
+    // Exact quarter turns keep images sharp.
+    let quarters = result / FRAC_PI_2;
+    if (quarters - quarters.round()).abs() < 1e-5 {
+        quarters.round() * FRAC_PI_2
+    } else {
+        result
+    }
+}
+
 /// Places a layer's content on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Transform {
@@ -42,6 +63,20 @@ impl Transform {
             scale_y: 1.0,
             rotation: 0.0,
         }
+    }
+
+    /// Mirrors the layer in place, as seen on the canvas.
+    pub fn flip(&mut self, axis: FlipAxis) {
+        match axis {
+            FlipAxis::Horizontal => self.scale_x = -self.scale_x,
+            FlipAxis::Vertical => self.scale_y = -self.scale_y,
+        }
+        self.rotation = -self.rotation;
+    }
+
+    /// Turns the layer in place, clockwise.
+    pub fn rotate(&mut self, radians: f32) {
+        self.rotation = normalized(self.rotation + radians);
     }
 
     /// Maps content pixels to canvas pixels.

@@ -38,3 +38,5 @@ iscc installer\vibeimage.iss
 ## License
 
 [MIT](LICENSE)
+
+Removing backgrounds with AI downloads [Silueta](https://github.com/xuebinqin/U-2-Net/issues/295), a smaller version of [U²-Net](https://github.com/xuebinqin/U-2-Net) (Apache License 2.0), from the releases of [rembg](https://github.com/danielgatis/rembg).

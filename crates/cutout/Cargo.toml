@@ -1,0 +1,15 @@
+[package]
+name = "cutout"
+description = "Tells the subject of an image from its background"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fast_image_resize.workspace = true
+pixels.workspace = true
+rayon.workspace = true
+rten.workspace = true
+rten-tensor.workspace = true

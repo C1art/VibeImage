@@ -1,6 +1,6 @@
 [package]
 name = "update"
-description = "Update check and installer download"
+description = "Update check and verified downloads"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/C1art/VibeImage"
@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 codec = { path = "crates/codec" }
 compose = { path = "crates/compose" }
+cutout = { path = "crates/cutout" }
 document = { path = "crates/document" }
 library = { path = "crates/library" }
 pixels = { path = "crates/pixels" }
@@ -28,6 +29,7 @@ egui-wgpu = { version = "0.38", default-features = false }
 egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "x11"] }
 embed-resource = "3.0"
 fast_image_resize = "6.2"
+i_overlay = "9.4"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "rayon", "tiff", "webp"] }
 kamadak-exif = "0.6"
 moxcms = "0.8"
@@ -35,6 +37,8 @@ pollster = "0.4"
 rayon = "1.12"
 resvg = { version = "0.51", default-features = false, features = ["memmap-fonts", "raster-images", "system-fonts", "text"] }
 rfd = { version = "0.18", default-features = false }
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 semver = "1.0"
@@ -51,4 +55,11 @@ lto = "thin"
 
 # Image decoding is too slow to work with when unoptimized.
 [profile.dev.package."*"]
+opt-level = 2
+
+# So is composing.
+[profile.dev.package.compose]
+opt-level = 2
+
+[profile.dev.package.cutout]
 opt-level = 2

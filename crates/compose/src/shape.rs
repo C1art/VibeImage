@@ -2,7 +2,7 @@ use document::{Point, ShapeContent, ShapeKind};
 use pixels::{BufferError, PixelBuffer, Rgba8};
 use rayon::prelude::*;
 
-use crate::retouch::{ellipse_depth, squared_distance};
+use crate::{region::ellipse_depth, retouch::squared_distance};
 
 pub(crate) fn draw(shape: &ShapeContent) -> Result<PixelBuffer, BufferError> {
     let Rgba8([r, g, b, a]) = shape.color;
@@ -28,11 +28,15 @@ fn depth(shape: &ShapeContent, point: Point) -> f32 {
     let line_width = shape.stroke_width.unwrap_or(1.0).max(1.0);
     match shape.kind {
         ShapeKind::Rectangle => {
-            let to_edge = point
-                .x
-                .min(width - point.x)
-                .min(point.y)
-                .min(height - point.y);
+            let radius = shape.corner_radius.clamp(0.0, width.min(height) / 2.0);
+            // How far into the corner's square, if at all.
+            let x = radius - point.x.min(width - point.x);
+            let y = radius - point.y.min(height - point.y);
+            let to_edge = if x > 0.0 && y > 0.0 {
+                radius - x.hypot(y)
+            } else {
+                radius - x.max(y)
+            };
             outlined(to_edge, shape.stroke_width)
         }
         ShapeKind::Ellipse => {

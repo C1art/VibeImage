@@ -1,9 +1,14 @@
-use std::sync::Arc;
+use std::{
+    f32::consts::{FRAC_PI_2, PI},
+    sync::Arc,
+};
 
-use pixels::{PixelBuffer, Size};
+use pixels::{PixelBuffer, QuarterTurn, Size};
 
 use crate::{
-    Adjustments, BlendMode, Curves, Filters, Layer, LayerContent, LayerId, Levels, Point, Transform,
+    Adjustments, BlendMode, Curves, Effects, Filters, Layer, LayerContent, LayerId, Levels, Point,
+    Transform,
+    transform::{FlipAxis, normalized},
 };
 
 /// A canvas with layers on it. Cheap to clone, because pixels are shared.
@@ -91,6 +96,7 @@ impl Document {
             levels: Levels::default(),
             curves: Curves::default(),
             filters: Filters::default(),
+            effects: Effects::default(),
             mask: None,
         });
         id
@@ -178,6 +184,47 @@ impl Document {
             transform.center =
                 Point::new(center.x + x * cos - y * sin, center.y + x * sin + y * cos);
             transform.rotation += radians;
+        }
+    }
+
+    /// Turns the canvas with everything on it clockwise.
+    pub fn rotate(&mut self, turn: QuarterTurn) {
+        let (width, height) = (self.canvas.width as f32, self.canvas.height as f32);
+        let (radians, swaps) = match turn {
+            QuarterTurn::None => return,
+            QuarterTurn::Quarter => (FRAC_PI_2, true),
+            QuarterTurn::Half => (PI, false),
+            QuarterTurn::ThreeQuarters => (-FRAC_PI_2, true),
+        };
+        for layer in &mut self.layers {
+            let transform = &mut layer.transform;
+            let Point { x, y } = transform.center;
+            transform.center = match turn {
+                QuarterTurn::None => Point::new(x, y),
+                QuarterTurn::Quarter => Point::new(height - y, x),
+                QuarterTurn::Half => Point::new(width - x, height - y),
+                QuarterTurn::ThreeQuarters => Point::new(y, width - x),
+            };
+            transform.rotation = normalized(transform.rotation + radians);
+        }
+        if swaps {
+            self.canvas = self.canvas.transposed();
+        }
+    }
+
+    /// Mirrors the canvas with everything on it.
+    pub fn flip(&mut self, axis: FlipAxis) {
+        for layer in &mut self.layers {
+            let transform = &mut layer.transform;
+            match axis {
+                FlipAxis::Horizontal => {
+                    transform.center.x = self.canvas.width as f32 - transform.center.x;
+                }
+                FlipAxis::Vertical => {
+                    transform.center.y = self.canvas.height as f32 - transform.center.y;
+                }
+            }
+            transform.flip(axis);
         }
     }
 

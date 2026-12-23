@@ -45,6 +45,20 @@ pub fn data_folder() -> Result<PathBuf, LibraryError> {
         .ok_or(LibraryError::NoDataFolder)
 }
 
+/// For large files that can be downloaded again, so they shouldn't follow the user to other PCs:
+/// `%LOCALAPPDATA%\VibeImage\models` on Windows.
+pub fn models_folder() -> Result<PathBuf, LibraryError> {
+    let base = if cfg!(windows) {
+        env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".local/share")))
+    };
+    base.map(|base| base.join("VibeImage").join("models"))
+        .ok_or(LibraryError::NoDataFolder)
+}
+
 impl Library {
     /// Starts fresh when nothing was saved yet.
     pub fn load(folder: &Path) -> Result<Self, LibraryError> {
