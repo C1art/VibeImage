@@ -1,22 +1,23 @@
-# Windows CI: format, lint and test, and build the installer when it is wanted
+# Windows CI: format, lint and test, build the installer when it is wanted, and release
 #
-# Runs when work lands on dev, or when started by hand, to keep usage low. The installer is
-# built for version tags, manual runs, and pushes with "[installer]" in the commit message.
-# Pushing a version tag such as v0.1.0 publishes the installer as a GitHub release.
+# Runs when work lands on dev, for pull requests into main, or when started by hand, to keep usage
+# low. The installer is built for all of these except pushes to dev, which need "[installer]" in
+# the commit message.
+# Merging into main publishes the installer as the release of the version in Cargo.toml.
 name: Windows
 
 on:
   push:
-    branches: [dev]
-    tags: ["v*"]
+    branches: [dev, main]
     paths-ignore: ["**.md", LICENSE, .gitignore]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
-# A newer push to the same branch cancels a run still in progress. Tags each have their own
-# group, so a release is never cancelled.
+# A newer push cancels a run still in progress, but never a release.
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -28,19 +29,22 @@ jobs:
   check:
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Compare the tag with the version in Cargo.toml
-        if: github.ref_type == 'tag'
+      - name: Version has not been released yet
+        id: version
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         shell: pwsh
         run: |
           $match = Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1
-          $expected = "v" + $match.Matches[0].Groups[1].Value
-          if ($env:GITHUB_REF_NAME -ne $expected) {
-            Write-Error "Tag $env:GITHUB_REF_NAME does not match version $expected in Cargo.toml"
-            exit 1
-          }
+          $tag = "v" + $match.Matches[0].Groups[1].Value
+          $released = git ls-remote --tags origin "refs/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($released) { Write-Error "$tag is already released, raise the version in Cargo.toml"; exit 1 }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -60,12 +64,10 @@ jobs:
   installer:
     needs: check
     if: >-
-      github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' ||
+      github.event_name != 'push' || github.ref == 'refs/heads/main' ||
       contains(github.event.head_commit.message, '[installer]')
     runs-on: windows-latest
     timeout-minutes: 45
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
 
@@ -127,10 +129,24 @@ jobs:
           path: target/installer/*
           retention-days: 14
 
-      - name: Publish the release
-        if: github.ref_type == 'tag'
+  release:
+    needs: [check, installer]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: VibeImage-installer
+
+      - name: Publish the release and its tag
         uses: softprops/action-gh-release@v3
         with:
-          name: VibeImage ${{ github.ref_name }}
-          files: target/installer/*.exe
+          tag_name: ${{ needs.check.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: VibeImage ${{ needs.check.outputs.tag }}
+          files: "*-setup.exe"
+          fail_on_unmatched_files: true
           generate_release_notes: true
