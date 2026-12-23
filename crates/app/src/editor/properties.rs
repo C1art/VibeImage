@@ -77,6 +77,7 @@ impl Editor {
             egui::ComboBox::from_id_salt("blending")
                 .selected_text(blend_name(blend))
                 .width(ui.available_width())
+                .height(400.0)
                 .show_ui(ui, |ui| {
                     for mode in BlendMode::ALL {
                         ui.selectable_value(&mut blend, mode, blend_name(mode))

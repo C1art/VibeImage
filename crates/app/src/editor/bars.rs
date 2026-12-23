@@ -456,6 +456,7 @@ impl Editor {
         egui::ComboBox::from_id_salt("aspect")
             .selected_text(tr(ASPECTS[before].0))
             .width(80.0)
+            .height(400.0)
             .show_ui(ui, |ui| {
                 for (index, (name, _)) in ASPECTS.iter().enumerate() {
                     ui.selectable_value(&mut self.settings.aspect, index, tr(name));
