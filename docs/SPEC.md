@@ -1,0 +1,61 @@
+# VibeImage features
+
+What exists so far. This is a record, not a plan: list only features that are done or being worked on, never ideas, scope or next steps.
+
+- `[~]` in progress, with the branch name
+- `[x]` done: works and is tested
+
+## Viewer
+
+Items marked "not tried on Windows" are written and compile for Windows, but nobody has used them there yet.
+
+- [x] Open from the command line or by drag and drop
+- [x] Open with the file dialog (not tried on Windows)
+- [x] PNG, JPEG, GIF, WebP, BMP, TIFF, ICO
+- [x] SVG, and the flattened image of Photoshop files (PSD, PSB)
+- [x] HEIC, AVIF and camera RAW through Windows codecs (not tried with real files)
+- [x] Animated GIF, WebP and PNG, with pause
+- [x] EXIF orientation and ICC colors
+- [x] Clear messages for damaged, unsupported or oversized files
+- [x] Fit, 100%, zoom at the cursor, pan, fullscreen
+- [x] Checkerboard behind transparency; sharp pixels when zoomed in
+- [x] Rotate and flip, and save the result to the file; JPEG without quality loss
+- [x] Previous and next image in the folder, preloaded
+- [x] Gallery of a folder, filmstrip and slideshow
+- [x] Convert and resize many images at once
+- [~] Print (`dev`, not tried on Windows)
+- [x] Image details, including camera data
+- [x] Copy image, copy path, paste image
+- [x] Rename
+- [x] Delete to the Recycle Bin, show in Explorer (not tried on Windows)
+- [x] Recent files
+- [x] Settings: theme, language, mouse wheel, filmstrip, update check
+
+## Editor
+
+- [x] Opens on request for the current image, a pasted image or a new canvas
+- [x] Undo and redo of every edit; originals are never changed
+- [x] Layered project files (`.vibe`), and a question before unsaved changes are lost
+- [x] Export as PNG, JPEG, WebP (lossless), BMP or TIFF, with quality and size
+- [x] Image layers: add with the file dialog, drag and drop or paste
+- [x] Reorder, rename, duplicate, hide, delete and merge layers; opacity and blend modes
+- [x] Move, scale, rotate and flip layers, snapping to the canvas
+- [x] Crop with fixed proportions and straightening; resize the image or the canvas
+- [x] Levels and curves, with a histogram
+- [x] Light and color adjustments, blur, sharpen, black and white, invert
+- [x] Rectangle, ellipse, freeform and magic wand selection: copy, cut, clear, crop, invert
+- [x] Text with installed fonts, size, style, color and alignment
+- [x] Rectangles, ellipses, lines and arrows
+- [x] Brush, eraser and color picker
+- [x] Clone tool, and healing of spots and scratches
+- [x] Layer masks, painted with brush and eraser
+
+## App and release
+
+- [x] English, German, Spanish and French, following Windows or chosen in the settings (translations not reviewed by native speakers)
+- [x] Startup benchmark (no Windows results yet)
+- [x] Windows CI: format, lint and tests on every code push to `dev`
+- [x] App icon and version info
+- [x] Installer for the current user, with "Open with" entries and project file association (Windows CI installs, starts and uninstalls it; nobody has used it by hand yet)
+- [~] Version tags build and publish a GitHub release (`dev`, never run)
+- [~] Daily update check that offers the new installer (`dev`, needs a first release to try)

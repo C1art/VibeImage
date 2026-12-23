@@ -1,0 +1,20 @@
+[package]
+name = "codec"
+description = "Decodes and encodes image files, including metadata"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fast_image_resize.workspace = true
+image.workspace = true
+kamadak-exif.workspace = true
+moxcms.workspace = true
+pixels.workspace = true
+rayon.workspace = true
+resvg.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

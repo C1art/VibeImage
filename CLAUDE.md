@@ -42,6 +42,7 @@ Cargo workspace:
 - `installer/` — Inno Setup script
 - `.github/workflows/windows-ci.yml` — builds, lints and tests on Windows
 - `tests/fixtures/` — small images for tests
+- `docs/SPEC.md` — checklist of features that are done or in progress, never plans; check it before feature work and update it in the same commit
 
 ## Commands
 
@@ -101,6 +102,7 @@ Branches flow `main` <- `dev` <- sub-branches.
 - Commit and push at your own discretion on `dev` and sub-branches. Never commit, push, or merge to `main`/`master`.
 - Be conservative: one commit per complete, working change, not per edit or small fix-up.
 - Push finished work in batches, not after every commit, to avoid needless load on the remote and its CI.
+- Release only when asked: raise the version in `Cargo.toml` on `dev` if it is already released, then open a pull request from `dev` into `main` titled `release: vX.Y.Z`. The user merges it, and CI tags and publishes the release.
 - Never force-push or commit secrets.
 
 ## Commits
