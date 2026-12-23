@@ -1,9 +1,12 @@
 //! Strokes that copy other parts of the image: cloning and healing.
 
 use document::{CopySource, CopyStroke, Point};
-use pixels::{PixelBuffer, Size};
+use pixels::PixelBuffer;
 
-use crate::retouch::cover;
+use crate::{
+    PixelArea,
+    retouch::{cover, placed_stroke, stroke_bounds},
+};
 
 type Color = [f32; 4];
 
@@ -21,18 +24,33 @@ struct Bounds {
 
 pub(crate) fn apply(image: &mut PixelBuffer, copy: &CopyStroke) {
     let size = image.size();
-    let mut coverage = vec![0.0_f32; image.pixels().len()];
-    cover(&copy.stroke, size, &mut coverage, |value, covered| {
-        *value = covered
-    });
-    let Some(bounds) = bounds(copy, &coverage, size) else {
+    let touched = stroke_bounds(&copy.stroke, size);
+    if touched.is_empty() {
         return;
+    }
+    let area = touched
+        .expanded(RIM as f32)
+        .intersection(PixelArea::whole(size));
+    let bounds = Bounds {
+        left: area.left,
+        top: area.top,
+        width: area.right - area.left,
+        height: area.bottom - area.top,
     };
-    let covered = |x: i32, y: i32| coverage[(y * size.width as i32 + x) as usize];
-    let original = image.clone();
+    let mut coverage = vec![0.0_f32; bounds.width as usize * bounds.height as usize];
+    let origin = Point::new(area.left as f32, area.top as f32);
+    let local = placed_stroke(&copy.stroke, Point::new(1.0, 1.0), origin);
+    cover(&local, area.size(), &mut coverage, |value, covered| {
+        *value = covered;
+    });
+    if coverage.iter().all(|value| *value == 0.0) {
+        return;
+    }
+    let covered =
+        |x: i32, y: i32| coverage[((y - bounds.top) * bounds.width + x - bounds.left) as usize];
     let read = |x: i32, y: i32| -> Option<Color> {
         let inside = x >= 0 && y >= 0 && x < size.width as i32 && y < size.height as i32;
-        inside.then(|| original.pixels()[(y * size.width as i32 + x) as usize].map(f32::from))
+        inside.then(|| image.pixels()[(y * size.width as i32 + x) as usize].map(f32::from))
     };
 
     let (offset, correction) = match copy.source {
@@ -66,6 +84,7 @@ pub(crate) fn apply(image: &mut PixelBuffer, copy: &CopyStroke) {
     };
 
     let strength = f32::from(copy.stroke.color.0[3]) / 255.0;
+    let mut changes = Vec::new();
     for y in 0..bounds.height {
         for x in 0..bounds.width {
             let (px, py) = (bounds.left + x, bounds.top + y);
@@ -80,9 +99,14 @@ pub(crate) fn apply(image: &mut PixelBuffer, copy: &CopyStroke) {
                     *channel = (*channel + difference).clamp(0.0, 255.0);
                 }
             }
-            let target = &mut image.pixels_mut()[(py * size.width as i32 + px) as usize];
-            *target = mix(target.map(f32::from), source, amount);
+            let index = (py * size.width as i32 + px) as usize;
+            let before = image.pixels()[index].map(f32::from);
+            changes.push((index, mix(before, source, amount)));
         }
+    }
+    let pixels = image.pixels_mut();
+    for (index, color) in changes {
+        pixels[index] = color;
     }
 }
 
@@ -95,28 +119,6 @@ fn mix(bottom: Color, top: Color, amount: f32) -> [u8; 4] {
     }
     let color = |c: usize| (bottom[c] * bottom_weight + top[c] * top_weight) / alpha;
     [color(0), color(1), color(2), alpha].map(|value| (value + 0.5) as u8)
-}
-
-fn bounds(copy: &CopyStroke, coverage: &[f32], size: Size) -> Option<Bounds> {
-    let reach = copy.stroke.diameter / 2.0 + 1.0;
-    let points = || copy.stroke.points.iter().filter(|point| point.is_finite());
-    points().next()?;
-    let edge = |value: fn(&Point) -> f32, side: u32| {
-        let limit = |value: f32| value.clamp(0.0, side as f32) as i32;
-        let min = points().map(value).fold(f32::INFINITY, f32::min) - reach;
-        let max = points().map(value).fold(f32::NEG_INFINITY, f32::max) + reach;
-        (limit(min - RIM as f32), limit(max.ceil() + RIM as f32))
-    };
-    let (left, right) = edge(|point| point.x, size.width);
-    let (top, bottom) = edge(|point| point.y, size.height);
-    let bounds = Bounds {
-        left,
-        top,
-        width: right - left,
-        height: bottom - top,
-    };
-    let is_empty = bounds.width <= 0 || bounds.height <= 0;
-    (!is_empty && coverage.iter().any(|value| *value > 0.0)).then_some(bounds)
 }
 
 /// Finds the nearby place whose surroundings look most like those of the stroke.
@@ -239,7 +241,7 @@ fn interpolate(values: &[(Color, f32)], width: usize, height: usize, x: f32, y: 
 #[cfg(test)]
 mod tests {
     use document::{Stroke, StrokeMode};
-    use pixels::Rgba8;
+    use pixels::{Rgba8, Size};
 
     use super::*;
 
@@ -251,6 +253,7 @@ mod tests {
                 diameter,
                 hardness: 1.0,
                 color: Rgba8([0, 0, 0, 255]),
+                clip: None,
             },
             source,
         }

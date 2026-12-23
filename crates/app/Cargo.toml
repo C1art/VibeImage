@@ -21,6 +21,7 @@ egui.workspace = true
 egui-phosphor.workspace = true
 egui-wgpu.workspace = true
 egui-winit.workspace = true
+i_overlay.workspace = true
 library.workspace = true
 pixels.workspace = true
 pollster.workspace = true

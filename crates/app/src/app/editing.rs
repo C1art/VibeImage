@@ -60,7 +60,12 @@ impl App {
             // Fails only while the app is closing.
             let _ = proxy.send_event(AppEvent::Editor { session, event });
         };
-        match Editor::new(source, Arc::clone(&gpu.renderer), report) {
+        match Editor::new(
+            source,
+            &self.library.settings.editor,
+            Arc::clone(&gpu.renderer),
+            report,
+        ) {
             Ok(editor) => {
                 self.editor = Some(editor);
                 self.pointer.dragging = false;
@@ -118,7 +123,14 @@ impl App {
     }
 
     pub(super) fn close_editor(&mut self, close: Close) {
-        self.editor = None;
+        if let Some(editor) = self.editor.take() {
+            let settings = editor.settings_to_save();
+            if settings != self.library.settings.editor {
+                // Known right away, in case the editor is opened again.
+                self.library.settings.editor = settings.clone();
+                self.change_library(move |library| library.settings.editor = settings);
+            }
+        }
         self.quitting = close == Close::App;
         self.update_title();
         self.request_redraw();

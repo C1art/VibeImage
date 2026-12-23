@@ -51,9 +51,43 @@ pub(crate) fn blend(mode: BlendMode, bottom: Premultiplied, top: Premultiplied) 
                 };
                 cs * (1.0 - bottom_alpha) + cb * uncovered + mixed
             }
+            _ => {
+                // These are only defined for plain colors.
+                let (backdrop, source) = if bottom_alpha > 0.0 {
+                    ((cb / bottom_alpha).min(1.0), (cs / top_alpha).min(1.0))
+                } else {
+                    (0.0, 0.0)
+                };
+                let mixed = mixed(mode, backdrop, source) * top_alpha * bottom_alpha;
+                cs * (1.0 - bottom_alpha) + cb * uncovered + mixed
+            }
         };
     }
     result
+}
+
+fn mixed(mode: BlendMode, bottom: f32, top: f32) -> f32 {
+    match mode {
+        BlendMode::HardLight if top <= 0.5 => 2.0 * top * bottom,
+        BlendMode::HardLight => 1.0 - 2.0 * (1.0 - top) * (1.0 - bottom),
+        BlendMode::SoftLight if top <= 0.5 => bottom - (1.0 - 2.0 * top) * bottom * (1.0 - bottom),
+        BlendMode::SoftLight => {
+            let curve = if bottom <= 0.25 {
+                ((16.0 * bottom - 12.0) * bottom + 4.0) * bottom
+            } else {
+                bottom.sqrt()
+            };
+            bottom + (2.0 * top - 1.0) * (curve - bottom)
+        }
+        BlendMode::ColorDodge if bottom <= 0.0 => 0.0,
+        BlendMode::ColorDodge if top >= 1.0 => 1.0,
+        BlendMode::ColorDodge => (bottom / (1.0 - top)).min(1.0),
+        BlendMode::ColorBurn if bottom >= 1.0 => 1.0,
+        BlendMode::ColorBurn if top <= 0.0 => 0.0,
+        BlendMode::ColorBurn => 1.0 - ((1.0 - bottom) / top).min(1.0),
+        BlendMode::Difference => (bottom - top).abs(),
+        _ => top,
+    }
 }
 
 #[cfg(test)]
@@ -74,6 +108,12 @@ mod tests {
         assert_eq!(opaque(BlendMode::Overlay, 200, 100), 188);
         assert_eq!(opaque(BlendMode::Darken, 100, 200), 100);
         assert_eq!(opaque(BlendMode::Lighten, 100, 200), 200);
+        assert_eq!(opaque(BlendMode::HardLight, 100, 200), 188);
+        assert_eq!(opaque(BlendMode::SoftLight, 100, 200), 134);
+        assert_eq!(opaque(BlendMode::SoftLight, 100, 50), 63);
+        assert_eq!(opaque(BlendMode::ColorDodge, 100, 100), 165);
+        assert_eq!(opaque(BlendMode::ColorBurn, 200, 100), 115);
+        assert_eq!(opaque(BlendMode::Difference, 100, 200), 100);
     }
 
     #[test]

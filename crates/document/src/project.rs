@@ -7,14 +7,16 @@ use pixels::{PixelBuffer, Size};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Adjustments, BlendMode, Curves, Document, DocumentError, Filters, Layer, LayerContent, LayerId,
-    Levels, Mask, Retouch, ShapeContent, TextContent, Transform, layer::size,
+    Adjustments, BlendMode, Curves, Document, DocumentError, Effects, Filters, Layer, LayerContent,
+    LayerId, Levels, Mask, Retouch, ShapeContent, Stroke, StrokeMode, TextContent, Transform,
+    layer::size,
 };
 
 pub const PROJECT_EXTENSION: &str = "vibe";
 
 const MAGIC: &[u8; 8] = b"VIBEIMG\0";
-const CURRENT_VERSION: u32 = 1;
+/// 2: more kinds of retouches and blend modes, effects, and strokes limited to an area.
+const CURRENT_VERSION: u32 = 2;
 const MAX_SIDE: u32 = 65_535;
 
 #[derive(Serialize, Deserialize)]
@@ -47,6 +49,8 @@ struct StoredLayer {
     curves: Curves,
     #[serde(default)]
     filters: Filters,
+    #[serde(default)]
+    effects: Effects,
     #[serde(default)]
     mask: Option<Mask>,
 }
@@ -98,6 +102,7 @@ pub fn write_project(document: &Document) -> Result<Vec<u8>, DocumentError> {
             levels: layer.levels,
             curves: layer.curves.clone(),
             filters: layer.filters,
+            effects: layer.effects,
             mask: layer.mask.clone(),
         })
         .collect();
@@ -130,8 +135,11 @@ pub fn read_project(bytes: &[u8]) -> Result<Document, DocumentError> {
         return Err(DocumentError::TooNew(version));
     }
     let manifest_length = u64::from_le_bytes(take_array(&mut rest)?);
-    let manifest: Manifest =
+    let mut manifest: Manifest =
         serde_json::from_slice(take(&mut rest, manifest_length)?).map_err(damaged)?;
+    if version < 2 {
+        manifest.layers.iter_mut().for_each(migrate_from_1);
+    }
     check_size(manifest.canvas)?;
 
     let images = manifest
@@ -152,6 +160,21 @@ pub fn read_project(bytes: &[u8]) -> Result<Document, DocumentError> {
         layers,
         next_id,
     })
+}
+
+/// Version 1 stored an opacity for strokes that erase or belong to a mask, but ignored it.
+fn migrate_from_1(layer: &mut StoredLayer) {
+    let make_opaque = |stroke: &mut Arc<Stroke>| Arc::make_mut(stroke).color.0[3] = u8::MAX;
+    for retouch in &mut layer.retouches {
+        if let Retouch::Stroke(stroke) = retouch
+            && stroke.mode == StrokeMode::Erase
+        {
+            make_opaque(stroke);
+        }
+    }
+    if let Some(mask) = &mut layer.mask {
+        mask.strokes.iter_mut().for_each(make_opaque);
+    }
 }
 
 fn restore_layer(
@@ -185,6 +208,7 @@ fn restore_layer(
         levels: stored.levels,
         curves: stored.curves,
         filters: stored.filters,
+        effects: stored.effects,
         mask: stored.mask,
     })
 }

@@ -36,19 +36,23 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Opens on request for the current image, a pasted image or a new canvas
 - [x] Undo and redo of every edit; originals are never changed
 - [x] Layered project files (`.vibe`), and a question before unsaved changes are lost
+- [x] Tooltips on every control, and an overview of all shortcuts
+- [x] Remembers tool and export settings
 - [x] Export as PNG, JPEG, WebP (lossless), BMP or TIFF, with quality and size
 - [x] Image layers: add with the file dialog, drag and drop or paste
-- [x] Reorder, rename, duplicate, hide, delete and merge layers; opacity and blend modes
-- [x] Move, scale, rotate and flip layers, snapping to the canvas
-- [x] Crop with fixed proportions and straightening; resize the image or the canvas
-- [x] Levels and curves, with a histogram
+- [x] Reorder, rename, duplicate, hide, delete and merge layers, with thumbnails; opacity and 11 blend modes
+- [x] Move, scale, rotate, flip and align layers, with exact numbers; snapping to the canvas and other layers
+- [x] Outline and shadow for layers
+- [x] Crop with fixed proportions and straightening; resize, rotate or flip the image; resize the canvas or fit it to the layers
+- [x] Levels and curves, with a histogram and automatic levels
 - [x] Light and color adjustments, blur, sharpen, black and white, invert
-- [x] Rectangle, ellipse, freeform and magic wand selection: copy, cut, clear, crop, invert
+- [x] Rectangle, ellipse, freeform and magic wand selection: add, subtract, move, invert
+- [x] Copy, cut, clear, crop, fill, blur or pixelate the selection; painting stays inside it
 - [x] Text with installed fonts, size, style, color and alignment
-- [x] Rectangles, ellipses, lines and arrows
-- [x] Brush, eraser and color picker
+- [x] Rectangles with sharp or round corners, ellipses, lines and arrows
+- [x] Brush and eraser with straight lines, color picker, recent colors
 - [x] Clone tool, and healing of spots and scratches
-- [x] Layer masks, painted with brush and eraser
+- [x] Layer masks, made from a selection or painted with brush and eraser
 
 ## App and release
 
@@ -57,5 +61,5 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Windows CI: format, lint and tests on every code push to `dev`
 - [x] App icon and version info
 - [x] Installer for the current user, with "Open with" entries and project file association (Windows CI installs, starts and uninstalls it; nobody has used it by hand yet)
-- [~] Version tags build and publish a GitHub release (`dev`, never run)
-- [~] Daily update check that offers the new installer (`dev`, needs a first release to try)
+- [x] Merging a new version into `main` builds and publishes a GitHub release
+- [~] Daily update check that offers the new installer (`dev`, installing an update has not been tried)

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use pixels::{PixelBuffer, Size};
 use rayon::prelude::*;
 
@@ -7,11 +9,11 @@ use crate::blend::{Premultiplied, premultiply, unpremultiply};
 #[derive(Debug)]
 pub(crate) struct Raster {
     /// Each level is half the size of the one before.
-    levels: Vec<PixelBuffer>,
+    levels: Vec<Arc<PixelBuffer>>,
 }
 
 impl Raster {
-    pub fn new(pixels: PixelBuffer) -> Self {
+    pub fn new(pixels: Arc<PixelBuffer>) -> Self {
         Self {
             levels: vec![pixels],
         }
@@ -28,7 +30,7 @@ impl Raster {
             if last.size().width <= 1 && last.size().height <= 1 {
                 break;
             }
-            self.levels.push(halved(last));
+            self.levels.push(Arc::new(halved(last)));
         }
     }
 
@@ -46,7 +48,7 @@ impl Raster {
     }
 
     /// The smallest level that still has at least one pixel per target pixel.
-    fn level_for(scale: f32) -> usize {
+    pub fn level_for(scale: f32) -> usize {
         // The tolerance keeps rounding errors from picking the blurrier level.
         (1.0 / scale.clamp(1e-4, 1.0)).log2().mul_add(1.0, 1e-3) as usize
     }
@@ -69,6 +71,15 @@ impl Sampler<'_> {
         let (right_weight, bottom_weight) = (x - left, y - top);
         let (left, top) = (left as i32, top as i32);
 
+        // Unscaled images at whole positions are common, and need just one pixel.
+        if right_weight < 1e-4 && bottom_weight < 1e-4 {
+            let is_inside = left >= 0 && top >= 0 && left < self.width && top < self.height;
+            return if is_inside {
+                premultiply(self.pixels[(top * self.width + left) as usize])
+            } else {
+                [0.0; 4]
+            };
+        }
         let mut result = [0.0; 4];
         for (dx, dy, weight) in [
             (0, 0, (1.0 - right_weight) * (1.0 - bottom_weight)),
@@ -89,7 +100,7 @@ impl Sampler<'_> {
     }
 }
 
-fn halved(image: &PixelBuffer) -> PixelBuffer {
+pub(crate) fn halved(image: &PixelBuffer) -> PixelBuffer {
     let source = image.size();
     let size = Size::new(source.width.div_ceil(2), source.height.div_ceil(2));
     let stride = source.width as usize;

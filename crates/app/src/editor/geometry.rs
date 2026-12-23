@@ -98,6 +98,81 @@ impl Area {
     }
 }
 
+/// The area after dragging one of its edges or corners to `pointer`, all within the canvas.
+///
+/// `handle` is the position on the outline, from -1 to 1 on both axes.
+pub fn resize_area(
+    start: Area,
+    handle: (f32, f32),
+    pointer: Point,
+    aspect: Option<f32>,
+    canvas: Size,
+) -> Area {
+    let whole = Area::whole(canvas);
+    let pointer = Point::new(
+        pointer.x.clamp(whole.min.x, whole.max.x),
+        pointer.y.clamp(whole.min.y, whole.max.y),
+    );
+    let (x, y) = handle;
+    let anchor = Point::new(
+        if x < 0.0 { start.max.x } else { start.min.x },
+        if y < 0.0 { start.max.y } else { start.min.y },
+    );
+    if x != 0.0 && y != 0.0 {
+        return corner_area(anchor, pointer, aspect, canvas);
+    }
+    let (min, max) = (start.min, start.max);
+    let dragged = if x == 0.0 {
+        Area::between(Point::new(min.x, anchor.y), Point::new(max.x, pointer.y))
+    } else {
+        Area::between(Point::new(anchor.x, min.y), Point::new(pointer.x, max.y))
+    };
+    let Some(aspect) = aspect else {
+        return dragged;
+    };
+    // The other side grows and shrinks evenly around its middle.
+    let center = start.center();
+    let room = |center: f32, side: u32| center.min(side as f32 - center) * 2.0;
+    if x == 0.0 {
+        let width = (dragged.height() * aspect).min(room(center.x, canvas.width));
+        let end = anchor.y + (width / aspect).copysign(pointer.y - anchor.y);
+        Area::between(
+            Point::new(center.x - width / 2.0, anchor.y),
+            Point::new(center.x + width / 2.0, end),
+        )
+    } else {
+        let height = (dragged.width() / aspect).min(room(center.y, canvas.height));
+        let end = anchor.x + (height * aspect).copysign(pointer.x - anchor.x);
+        Area::between(
+            Point::new(anchor.x, center.y - height / 2.0),
+            Point::new(end, center.y + height / 2.0),
+        )
+    }
+}
+
+/// Like [`area_with_aspect`], but stays within the canvas without losing its proportions.
+fn corner_area(anchor: Point, pointer: Point, aspect: Option<f32>, canvas: Size) -> Area {
+    let area = area_with_aspect(anchor, pointer, aspect);
+    let room = |anchor: f32, pointer: f32, side: u32| {
+        if pointer < anchor {
+            anchor
+        } else {
+            side as f32 - anchor
+        }
+    };
+    let fit = (room(anchor.x, pointer.x, canvas.width) / area.width().max(1e-3))
+        .min(room(anchor.y, pointer.y, canvas.height) / area.height().max(1e-3))
+        .min(1.0);
+    let (width, height) = (area.width() * fit, area.height() * fit);
+    Area::between(
+        anchor,
+        Point::new(
+            anchor.x + width.copysign(pointer.x - anchor.x),
+            anchor.y + height.copysign(pointer.y - anchor.y),
+        ),
+    )
+}
+
 /// `anchor` stays put while the opposite corner follows `pointer`.
 pub fn area_with_aspect(anchor: Point, pointer: Point, aspect: Option<f32>) -> Area {
     let Some(aspect) = aspect else {
@@ -231,28 +306,44 @@ pub fn contains(to_canvas: Affine, content: Size, point: Point) -> bool {
     })
 }
 
-/// Shifts a layer so that its edges or center line up with those of the canvas.
+/// The smallest area that covers a layer.
+pub fn bounds(transform: Transform, content: Size) -> Area {
+    let corners = transform.to_canvas(content).corners(content);
+    let [first, ..] = corners;
+    corners
+        .into_iter()
+        .fold(Area::between(first, first), |area, corner| Area {
+            min: Point::new(area.min.x.min(corner.x), area.min.y.min(corner.y)),
+            max: Point::new(area.max.x.max(corner.x), area.max.y.max(corner.y)),
+        })
+}
+
+/// Shifts a layer so that its edges or center line up with those of the canvas or other layers.
 ///
 /// Returns the center to use, and the canvas positions it snapped to.
 pub fn snap(
     transform: Transform,
     content: Size,
-    canvas: Size,
+    targets: &[Area],
     tolerance: f32,
 ) -> (Point, Option<f32>, Option<f32>) {
-    let corners = transform.to_canvas(content).corners(content);
-    let axis = |center: f32, values: [f32; 4], side: u32| {
-        let min = values.iter().copied().fold(f32::INFINITY, f32::min);
-        let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        let side = side as f32;
-        [0.0, side / 2.0, side]
-            .into_iter()
+    let own = bounds(transform, content);
+    let axis = |center: f32, own: (f32, f32), range: fn(&Area) -> (f32, f32)| {
+        let (min, max) = own;
+        targets
+            .iter()
+            .flat_map(|target| {
+                let (start, end) = range(target);
+                [start, (start + end) / 2.0, end]
+            })
             .flat_map(|line| [min, center, max].map(|value| (line, line - value)))
             .filter(|(_, distance)| distance.abs() <= tolerance)
             .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
     };
-    let x = axis(transform.center.x, corners.map(|c| c.x), canvas.width);
-    let y = axis(transform.center.y, corners.map(|c| c.y), canvas.height);
+    let columns = |area: &Area| (area.min.x, area.max.x);
+    let rows = |area: &Area| (area.min.y, area.max.y);
+    let x = axis(transform.center.x, columns(&own), columns);
+    let y = axis(transform.center.y, rows(&own), rows);
     let center = Point::new(
         transform.center.x + x.map_or(0.0, |(_, distance)| distance),
         transform.center.y + y.map_or(0.0, |(_, distance)| distance),
@@ -324,12 +415,12 @@ mod tests {
 
     #[test]
     fn snapping_picks_the_nearest_line() {
-        let canvas = Size::new(400, 300);
+        let canvas = [Area::whole(Size::new(400, 300))];
         let near_left = Transform::at(Point::new(53.0, 100.0));
-        let (center, x, y) = snap(near_left, CONTENT, canvas, 5.0);
+        let (center, x, y) = snap(near_left, CONTENT, &canvas, 5.0);
         assert_eq!((center, x, y), (Point::new(50.0, 100.0), Some(0.0), None));
         let near_middle = Transform::at(Point::new(203.0, 148.0));
-        let (center, x, y) = snap(near_middle, CONTENT, canvas, 5.0);
+        let (center, x, y) = snap(near_middle, CONTENT, &canvas, 5.0);
         assert_eq!(center, Point::new(200.0, 150.0));
         assert_eq!((x, y), (Some(200.0), Some(150.0)));
     }
@@ -339,5 +430,28 @@ mod tests {
         let area = area_with_aspect(Point::new(50.0, 50.0), Point::new(10.0, 45.0), Some(2.0));
         assert_eq!(area.max, Point::new(50.0, 50.0));
         assert_eq!((area.width(), area.height()), (40.0, 20.0));
+    }
+
+    #[test]
+    fn resizing_an_area_keeps_its_proportions_at_the_edge_of_the_canvas() {
+        let canvas = Size::new(400, 300);
+        let start = Area::between(Point::new(100.0, 100.0), Point::new(200.0, 200.0));
+        let far = Point::new(900.0, 900.0);
+        let resize = |handle, aspect| resize_area(start, handle, far, aspect, canvas);
+
+        let edge = resize((1.0, 0.0), None);
+        assert_eq!((edge.min, edge.max), (start.min, Point::new(400.0, 200.0)));
+        let corner = resize((1.0, 1.0), Some(1.0));
+        assert_eq!(
+            (corner.min, corner.size()),
+            (start.min, Size::new(200, 200))
+        );
+        // The middle of the other sides stays where it is.
+        let square = resize((1.0, 0.0), Some(1.0));
+        assert_eq!(square.size(), Size::new(300, 300));
+        assert_eq!((square.min.x, square.center().y), (100.0, 150.0));
+        let top = resize_area(start, (0.0, -1.0), Point::new(0.0, 50.0), Some(1.0), canvas);
+        assert_eq!((top.max.y, top.center().x), (200.0, 150.0));
+        assert_eq!(top.size(), Size::new(150, 150));
     }
 }

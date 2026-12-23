@@ -3,7 +3,9 @@ use rayon::prelude::*;
 
 use crate::blend::{Premultiplied, premultiply, unpremultiply};
 
-const SHARPEN_DEVIATION: f32 = 1.2;
+pub(crate) const SHARPEN_DEVIATION: f32 = 1.2;
+/// Far beyond what the editor offers. Damaged projects can contain anything.
+pub(crate) const MAX_DEVIATION: f32 = 200.0;
 const SHARPEN_STRENGTH: f32 = 2.0;
 
 pub(crate) fn blur(image: &mut PixelBuffer, deviation: f32) -> Result<(), BufferError> {
@@ -19,11 +21,12 @@ pub(crate) fn blur(image: &mut PixelBuffer, deviation: f32) -> Result<(), Buffer
 }
 
 /// Unsharp masking: exaggerates the difference to a slightly blurred copy.
-pub(crate) fn sharpen(image: &mut PixelBuffer, amount: f32) -> Result<(), BufferError> {
+/// `scale` is the size of the image compared to the original.
+pub(crate) fn sharpen(image: &mut PixelBuffer, amount: f32, scale: f32) -> Result<(), BufferError> {
     if amount <= 0.0 {
         return Ok(());
     }
-    let blurred = gaussian(image, SHARPEN_DEVIATION)?;
+    let blurred = gaussian(image, SHARPEN_DEVIATION * scale)?;
     image
         .pixels_mut()
         .par_iter_mut()

@@ -1,9 +1,10 @@
 use std::{path::PathBuf, sync::Arc};
 
-use compose::Composer;
+use compose::{Composer, PixelArea, scaled_canvas};
 use document::{
-    Alignment, BlendMode, CopySource, CopyStroke, Document, LayerContent, Mask, Point, Region,
-    RegionShape, Retouch, ShapeContent, ShapeKind, Stroke, StrokeMode, TextContent,
+    Alignment, BlendMode, CopySource, CopyStroke, Document, Layer, LayerContent, Mask, Obscure,
+    Outline, Point, Region, RegionShape, Retouch, Shadow, ShapeContent, ShapeKind, Stroke,
+    StrokeMode, TextContent,
 };
 use pixels::{PixelBuffer, Rgba8, Size};
 
@@ -40,6 +41,7 @@ fn stroke(mode: StrokeMode, points: &[(f32, f32)], diameter: f32, hardness: f32)
         diameter,
         hardness,
         color: BLUE,
+        clip: None,
     })
 }
 
@@ -206,7 +208,17 @@ fn scene_matches_the_reference() {
     let layer = document.layer_mut(photo).unwrap();
     layer.adjustments.contrast = 0.3;
     layer.adjustments.temperature = 0.4;
-    for (index, blend) in BlendMode::ALL.into_iter().enumerate() {
+    for (index, blend) in [
+        BlendMode::Normal,
+        BlendMode::Multiply,
+        BlendMode::Screen,
+        BlendMode::Overlay,
+        BlendMode::Darken,
+        BlendMode::Lighten,
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let color = Rgba8([230, 160, 40, 220]);
         let id = document.add_layer(&format!("{blend:?}"), filled(Size::new(20, 60), color));
         let layer = document.layer_mut(id).unwrap();
@@ -229,6 +241,7 @@ fn scene_matches_the_reference() {
             size: Size::new(32, 24),
             color: BLUE,
             stroke_width: Some(3.0),
+            corner_radius: 0.0,
         };
         let id = document.add_layer("Shape", LayerContent::Shape(shape));
         let layer = document.layer_mut(id).unwrap();
@@ -258,6 +271,7 @@ fn blurred_shapes_fade_out_beyond_their_own_bounds() {
         size: Size::new(20, 20),
         color: RED,
         stroke_width: None,
+        corner_radius: 0.0,
     };
     let id = document.add_layer("Shape", LayerContent::Shape(shape));
     document.layer_mut(id).unwrap().filters.blur = 3.0;
@@ -281,4 +295,233 @@ fn absurd_numbers_from_damaged_projects_do_no_harm() {
         layer.retouches = vec![Retouch::Copy(Arc::new(CopyStroke { stroke, source }))];
     }
     assert_eq!(render(&document).size(), document.canvas());
+}
+
+fn square(left: f32, top: f32, side: f32) -> Region {
+    let (right, bottom) = (left + side, top + side);
+    Region {
+        shape: RegionShape::Rectangle,
+        corners: [(left, top), (right, top), (right, bottom), (left, bottom)]
+            .map(|(x, y)| Point::new(x, y)),
+    }
+}
+
+type Change = fn(&mut Layer);
+
+/// Changes that together cover every kind of work done for a layer.
+fn changes() -> Vec<(&'static str, Change)> {
+    vec![
+        ("turn", |l| l.transform.rotation = 0.3),
+        ("shrink", |l| {
+            (l.transform.scale_x, l.transform.scale_y) = (0.4, 0.3);
+        }),
+        ("adjust", |l| l.adjustments.brightness = 0.2),
+        ("blur", |l| l.filters.blur = 3.0),
+        ("sharpen", |l| l.filters.sharpen = 0.5),
+        ("paint", |l| {
+            let points = [(100.0, 100.0), (300.0, 220.0)];
+            l.retouches.push(Retouch::Stroke(stroke(
+                StrokeMode::Paint,
+                &points,
+                60.0,
+                0.4,
+            )));
+        }),
+        ("paint further", |l| {
+            let points = [(100.0, 100.0), (300.0, 220.0), (350.0, 60.0)];
+            *l.retouches.last_mut().unwrap() =
+                Retouch::Stroke(stroke(StrokeMode::Paint, &points, 60.0, 0.4));
+        }),
+        ("erase", |l| {
+            let points = [(20.0, 20.0), (380.0, 20.0)];
+            l.retouches.push(Retouch::Stroke(stroke(
+                StrokeMode::Erase,
+                &points,
+                30.0,
+                1.0,
+            )));
+        }),
+        ("pixelate", |l| {
+            l.retouches.push(Retouch::Obscure {
+                region: square(200.0, 100.0, 120.0),
+                how: Obscure::Pixelate(20.0),
+            });
+        }),
+        ("mask", |l| {
+            l.mask = Some(Mask {
+                enabled: true,
+                starts_hidden: false,
+                strokes: vec![stroke(StrokeMode::Erase, &[(200.0, 150.0)], 90.0, 0.2)],
+            });
+        }),
+        ("effects", |l| {
+            l.effects.outline = Some(Outline {
+                width: 8.0,
+                color: RED,
+            });
+            l.effects.shadow = Some(Shadow {
+                offset: Point::new(12.0, 16.0),
+                blur: 6.0,
+                color: Rgba8([0, 0, 0, 180]),
+            });
+        }),
+        ("no longer pixelate", |l| {
+            l.retouches.pop();
+        }),
+    ]
+}
+
+fn mean_difference(a: &PixelBuffer, b: &PixelBuffer) -> f32 {
+    assert_eq!(a.size(), b.size());
+    let sum: u64 = a
+        .as_bytes()
+        .iter()
+        .zip(b.as_bytes())
+        .map(|(a, b)| u64::from(a.abs_diff(*b)))
+        .sum();
+    sum as f32 / a.as_bytes().len() as f32
+}
+
+#[test]
+fn reused_work_gives_the_same_result_as_starting_over() {
+    let mut document = Document::from_image("Photo", gradient(Size::new(400, 300)));
+    let id = document.layers()[0].id();
+    let mut composer = Composer::new();
+    for (name, change) in changes() {
+        change(document.layer_mut(id).unwrap());
+        let reused = composer.render(&document, 1.0).unwrap();
+        assert!(reused == render(&document), "differs after: {name}");
+    }
+}
+
+#[test]
+fn previews_show_what_will_be_saved() {
+    // Smooth, because fine patterns average out differently at other sizes.
+    let size = Size::new(400, 300);
+    let data = (0..size.width * size.height)
+        .flat_map(|i| {
+            let (x, y) = (i % size.width, i / size.width);
+            [(x * 255 / 400) as u8, (y * 255 / 300) as u8, 90, 255]
+        })
+        .collect();
+    let image = Arc::new(PixelBuffer::from_rgba(size, data).unwrap());
+    let mut document = Document::from_image("Photo", image);
+    let id = document.layers()[0].id();
+    let mut composer = Composer::new();
+    for (name, change) in changes() {
+        change(document.layer_mut(id).unwrap());
+        for scale in [1.0, 0.5, 0.25] {
+            let whole = PixelArea::whole(scaled_canvas(&document, scale));
+            let preview = composer.preview(&document, scale, whole).unwrap();
+            let saved = Composer::new().render(&document, scale).unwrap();
+            let difference = mean_difference(&preview, &saved);
+            let allowed = if scale == 1.0 && name != "shrink" {
+                1.0
+            } else {
+                3.0
+            };
+            assert!(difference < allowed, "{name} at {scale}: {difference}");
+        }
+    }
+}
+
+#[test]
+fn a_part_of_a_preview_matches_the_whole() {
+    // Large enough for only the visible part to be worked on.
+    let mut document = Document::from_image("Photo", gradient(Size::new(2400, 1600)));
+    let id = document.layers()[0].id();
+    let layer = document.layer_mut(id).unwrap();
+    layer.adjustments.contrast = 0.2;
+    layer.filters.blur = 4.0;
+    layer.transform.rotation = 0.1;
+    layer.effects.shadow = Some(Shadow {
+        offset: Point::new(30.0, 30.0),
+        blur: 5.0,
+        color: BLUE,
+    });
+    let saved = render(&document);
+    let mut composer = Composer::new();
+    for (left, top) in [(0, 0), (700, 500), (900, 600), (2000, 1300)] {
+        let area = PixelArea {
+            left,
+            top,
+            right: left + 400,
+            bottom: top + 300,
+        };
+        let part = composer.preview(&document, 1.0, area).unwrap();
+        for y in (0..300).step_by(7) {
+            for x in (0..400).step_by(7) {
+                let expected = saved.get(x + left as u32, y + top as u32).unwrap().0;
+                let actual = part.get(x, y).unwrap().0;
+                let largest = (0..4).map(|c| actual[c].abs_diff(expected[c])).max();
+                assert!(largest <= Some(1), "{x},{y}: {actual:?} not {expected:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn strokes_stay_inside_the_area_they_are_limited_to() {
+    let mut document = Document::from_image("Photo", gradient(Size::new(60, 60)));
+    let before = render(&document);
+    let id = document.layers()[0].id();
+    let limited = Stroke {
+        clip: Some(square(20.0, 20.0, 20.0)),
+        ..Stroke::clone(&stroke(
+            StrokeMode::Paint,
+            &[(0.0, 30.0), (60.0, 30.0)],
+            50.0,
+            1.0,
+        ))
+    };
+    document.layer_mut(id).unwrap().retouches = vec![Retouch::Stroke(Arc::new(limited))];
+    let after = render(&document);
+    for y in 0..60 {
+        for x in 0..60 {
+            let is_inside = (20..40).contains(&x) && (20..40).contains(&y);
+            let expected = if is_inside {
+                Some(BLUE)
+            } else {
+                before.get(x, y)
+            };
+            assert_eq!(after.get(x, y), expected, "{x},{y}");
+        }
+    }
+}
+
+#[test]
+fn pixelating_leaves_even_squares_and_nothing_outside() {
+    let mut document = Document::from_image("Photo", gradient(Size::new(60, 60)));
+    let before = render(&document);
+    let id = document.layers()[0].id();
+    document.layer_mut(id).unwrap().retouches = vec![Retouch::Obscure {
+        region: square(10.0, 10.0, 40.0),
+        how: Obscure::Pixelate(10.0),
+    }];
+    let after = render(&document);
+    assert_eq!(after.get(12, 12), after.get(17, 17));
+    assert_ne!(after.get(12, 12), after.get(32, 12));
+    assert_eq!(after.get(5, 30), before.get(5, 30));
+    assert_eq!(after.get(55, 30), before.get(55, 30));
+}
+
+#[test]
+fn erasing_and_masking_follow_the_opacity_of_the_brush() {
+    let faint = |mode| {
+        Arc::new(Stroke {
+            color: Rgba8([0, 0, 0, 51]),
+            ..Stroke::clone(&stroke(mode, &[(10.0, 10.0)], 12.0, 1.0))
+        })
+    };
+    let mut document = Document::new(Size::new(20, 20));
+    let id = document.add_layer("Red", filled(Size::new(20, 20), RED));
+    let layer = document.layer_mut(id).unwrap();
+    layer.retouches = vec![Retouch::Stroke(faint(StrokeMode::Erase))];
+    layer.mask = Some(Mask {
+        enabled: true,
+        starts_hidden: false,
+        strokes: vec![faint(StrokeMode::Erase)],
+    });
+    // Eighty percent, twice.
+    assert_eq!(render(&document).get(10, 10).unwrap().0[3], 163);
 }

@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use document::{
-    Alignment, BlendMode, Document, DocumentError, EditKey, History, LayerContent, Mask, Point,
-    Region, RegionShape, Retouch, ShapeContent, ShapeKind, Stroke, StrokeMode, TextContent,
-    read_project, write_project,
+    Alignment, BlendMode, Document, DocumentError, EditKey, FlipAxis, History, LayerContent, Mask,
+    Obscure, Outline, Point, Region, RegionShape, Retouch, Shadow, ShapeContent, ShapeKind, Stroke,
+    StrokeMode, TextContent, read_project, write_project,
 };
-use pixels::{PixelBuffer, Rgba8, Size};
+use pixels::{PixelBuffer, QuarterTurn, Rgba8, Size};
 
 fn image(size: Size) -> Arc<PixelBuffer> {
     Arc::new(PixelBuffer::filled(size, Rgba8([10, 20, 30, 128])).unwrap())
@@ -18,11 +18,12 @@ fn stroke(mode: StrokeMode) -> Arc<Stroke> {
         diameter: 5.0,
         hardness: 0.5,
         color: Rgba8([1, 2, 3, 200]),
+        clip: None,
     })
 }
 
-/// Uses every kind of layer and edit.
-fn full_document() -> Document {
+/// Everything that version 1 of the format had.
+fn document_of_version_1() -> Document {
     let mut document = Document::from_image("Photo", image(Size::new(40, 30)));
     let photo = document.layers()[0].id();
     document.duplicate_layer(photo).unwrap();
@@ -46,6 +47,7 @@ fn full_document() -> Document {
             size: Size::new(20, 10),
             color: Rgba8([0, 0, 255, 255]),
             stroke_width: Some(2.0),
+            corner_radius: 0.0,
         }),
     );
     let layer = document.layer_mut(photo).unwrap();
@@ -68,6 +70,89 @@ fn full_document() -> Document {
         }),
     ];
     document
+}
+
+/// Uses every kind of layer and edit.
+fn full_document() -> Document {
+    let mut document = document_of_version_1();
+    let region = Region {
+        shape: RegionShape::Rectangle,
+        corners: [(1.0, 1.0), (9.0, 1.0), (9.0, 5.0), (1.0, 5.0)].map(|(x, y)| Point::new(x, y)),
+    };
+    let color = Rgba8([9, 8, 7, 6]);
+    let id = document.layers()[1].id();
+    let layer = document.layer_mut(id).unwrap();
+    layer.blend = BlendMode::SoftLight;
+    layer.effects.outline = Some(Outline { width: 3.0, color });
+    layer.effects.shadow = Some(Shadow {
+        offset: Point::new(4.0, 5.0),
+        blur: 2.0,
+        color,
+    });
+    let clipped = Stroke {
+        clip: Some(region.clone()),
+        ..Stroke::clone(&stroke(StrokeMode::Paint))
+    };
+    layer.retouches = vec![
+        Retouch::Stroke(Arc::new(clipped)),
+        Retouch::Fill {
+            region: region.clone(),
+            color,
+        },
+        Retouch::Obscure {
+            region,
+            how: Obscure::Pixelate(4.0),
+        },
+    ];
+    document
+}
+
+#[test]
+fn projects_of_version_1_still_open() {
+    let bytes = include_bytes!("../../../tests/fixtures/project-v1.vibe");
+    let mut expected = document_of_version_1();
+    // The opacity of these strokes used to be ignored, so the picture must stay as it was.
+    let id = expected.layers()[0].id();
+    let layer = expected.layer_mut(id).unwrap();
+    let opaque = |stroke: &Arc<Stroke>| {
+        let mut stroke = Stroke::clone(stroke);
+        stroke.color.0[3] = 255;
+        Arc::new(stroke)
+    };
+    if let Some(mask) = &mut layer.mask {
+        mask.strokes[0] = opaque(&mask.strokes[0]);
+    }
+    layer.retouches[0] = Retouch::Stroke(opaque(&stroke(StrokeMode::Erase)));
+    assert_eq!(read_project(bytes).unwrap(), expected);
+}
+
+#[test]
+fn turning_and_mirroring_the_canvas_moves_every_pixel_along() {
+    let mut document = Document::new(Size::new(40, 30));
+    let id = document.add_layer("Paint", LayerContent::Paint(Size::new(10, 6)));
+    let transform = &mut document.layer_mut(id).unwrap().transform;
+    transform.center = Point::new(12.0, 8.0);
+    transform.rotation = 0.4;
+    transform.scale_x = -1.5;
+    let corners = |document: &Document| {
+        let transform = document.layer(id).unwrap().transform;
+        transform
+            .to_canvas(Size::new(10, 6))
+            .corners(Size::new(10, 6))
+    };
+    let before = document.clone();
+    let assert_moved = |document: &Document, to: fn(Point) -> Point| {
+        for (old, new) in corners(&before).into_iter().zip(corners(document)) {
+            assert!(to(old).distance(new) < 1e-3, "{old:?} went to {new:?}");
+        }
+    };
+    document.rotate(QuarterTurn::Quarter);
+    assert_eq!(document.canvas(), Size::new(30, 40));
+    assert_moved(&document, |p| Point::new(30.0 - p.y, p.x));
+    document.rotate(QuarterTurn::ThreeQuarters);
+    document.flip(FlipAxis::Vertical);
+    assert_eq!(document.canvas(), Size::new(40, 30));
+    assert_moved(&document, |p| Point::new(p.x, 30.0 - p.y));
 }
 
 #[test]

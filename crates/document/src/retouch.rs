@@ -23,6 +23,9 @@ pub struct Stroke {
     /// For painting; its alpha applies to the stroke as a whole.
     #[serde(with = "color")]
     pub color: Rgba8,
+    /// The stroke has no effect outside of this area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<Region>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,6 +56,27 @@ pub enum Retouch {
     /// Makes everything but an area transparent.
     Keep(Region),
     Copy(Arc<CopyStroke>),
+    /// Paints an area evenly.
+    Fill {
+        region: Region,
+        #[serde(with = "color")]
+        color: Rgba8,
+    },
+    /// Makes an area unrecognizable.
+    Obscure {
+        region: Region,
+        how: Obscure,
+    },
+}
+
+/// Lengths are in content pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Obscure {
+    /// Squares of this size.
+    Pixelate(f32),
+    /// Standard deviation.
+    Blur(f32),
 }
 
 /// A stroke that paints with other parts of the same layer.

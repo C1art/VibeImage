@@ -3,15 +3,16 @@ use winit::{
     keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
 };
 
-use super::{Editor, EditorAction, Tool, geometry::Area, selection::Selection};
+use super::{Editor, EditorAction, Tool, selection::Selection, tool::MAX_BRUSH};
 
-const ZOOM_STEP: f32 = 1.25;
+pub const ZOOM_STEP: f32 = 1.25;
 const BRUSH_STEP: f32 = 1.2;
 
 impl Editor {
     /// Handles shortcuts; not called while a text field has the keyboard.
     pub fn on_key(&mut self, event: &KeyEvent, modifiers: ModifiersState) -> Option<EditorAction> {
-        if self.dialog.is_some() || modifiers.alt_key() || modifiers.super_key() {
+        if self.dialog.is_some() || self.shows_help || modifiers.alt_key() || modifiers.super_key()
+        {
             return None;
         }
         if modifiers.control_key() {
@@ -37,11 +38,8 @@ impl Editor {
             Key::Named(NamedKey::ArrowRight) => self.nudge(1.0, 0.0, modifiers),
             Key::Named(NamedKey::ArrowUp) => self.nudge(0.0, -1.0, modifiers),
             Key::Named(NamedKey::ArrowDown) => self.nudge(0.0, 1.0, modifiers),
-            Key::Named(NamedKey::F2) => {
-                self.renaming = self
-                    .selected_layer()
-                    .map(|layer| (layer.id(), layer.name.clone()));
-            }
+            Key::Named(NamedKey::F1) => self.shows_help = true,
+            Key::Named(NamedKey::F2) => self.start_renaming(),
             Key::Character("+" | "=") => self.view.zoom_by(ZOOM_STEP, self.view.center()),
             Key::Character("-") => self.view.zoom_by(1.0 / ZOOM_STEP, self.view.center()),
             Key::Character("0") => self.view.fit(),
@@ -88,16 +86,11 @@ impl Editor {
             ("o", false) => return Some(EditorAction::AddImages),
             ("n", true) => self.add_paint_layer(),
             ("c", false) => return self.copy(),
+            ("c", true) => return self.copy_visible(),
             ("x", false) => return self.cut(),
             ("v", false) => return Some(EditorAction::Paste),
             ("j", false) => self.duplicate(),
-            ("a", false) => {
-                let area = Area::whole(self.document().canvas());
-                self.selection = Some(Selection {
-                    area,
-                    shape: document::RegionShape::Rectangle,
-                });
-            }
+            ("a", false) => self.select_all(),
             ("i", true) => self.invert_selection(),
             ("d", false) => self.selection = None,
             ("0", _) => self.view.fit(),
@@ -109,8 +102,14 @@ impl Editor {
         None
     }
 
+    pub(super) fn select_all(&mut self) {
+        self.selection = Some(Selection::all(self.document().canvas()));
+    }
+
     fn cancel(&mut self) {
-        if self.crop.is_some() {
+        if self.cancel_drag() {
+            // The next press deals with the rest.
+        } else if self.crop.is_some() {
             self.set_tool(Tool::Move);
         } else {
             self.selection = None;
@@ -119,12 +118,16 @@ impl Editor {
 
     fn scale_brush(&mut self, factor: f32) {
         let diameter = &mut self.settings.brush_diameter;
-        *diameter = (*diameter * factor).clamp(1.0, 1000.0);
+        *diameter = (*diameter * factor).clamp(1.0, MAX_BRUSH);
     }
 
     fn nudge(&mut self, x: f32, y: f32, modifiers: ModifiersState) {
         let distance = if modifiers.shift_key() { 10.0 } else { 1.0 };
-        if let Some(id) = self.selected {
+        if self.tool == Tool::Select
+            && let Some(selection) = &self.selection
+        {
+            self.selection = Some(selection.moved(x * distance, y * distance));
+        } else if let Some(id) = self.selected {
             self.edit_continuously(id, "nudge", |layer| {
                 layer.transform.center.x += x * distance;
                 layer.transform.center.y += y * distance;

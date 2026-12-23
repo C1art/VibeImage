@@ -4,22 +4,26 @@ use document::Document;
 use egui::{Context, Ui};
 use pixels::Size;
 
-use super::{Close, Editor, EditorAction, ExportSettings};
+use super::{
+    Close, Editor, EditorAction, ExportSettings,
+    tool::EXPORT_FORMATS,
+    widgets::{SliderRow, size_text},
+};
 
-const EXPORT_FORMATS: [Format; 5] = [
-    Format::Png,
-    Format::Jpeg,
-    Format::WebP,
-    Format::Bmp,
-    Format::Tiff,
-];
 const MAX_SIDE: u32 = 30_000;
 
 #[derive(Clone, Debug)]
 pub enum EditorDialog {
     Export,
-    ResizeImage { size: Size, keeps_aspect: bool },
-    ResizeCanvas { size: Size },
+    ResizeImage {
+        size: Size,
+        keeps_aspect: bool,
+    },
+    /// The position is where the picture stays, from 0 to 2 in both directions.
+    ResizeCanvas {
+        size: Size,
+        position: (u8, u8),
+    },
     Unsaved(Close),
 }
 
@@ -46,15 +50,17 @@ impl Editor {
                     ui.heading(tr("Resize image"));
                     let canvas = self.document().canvas();
                     size_fields(ui, size, keeps_aspect.then_some(canvas));
+                    percent_field(ui, size, canvas);
                     ui.checkbox(keeps_aspect, tr("Keep proportions"));
                     buttons(ui, tr("Resize"), None, &mut answer);
                 }
-                EditorDialog::ResizeCanvas { size } => {
+                EditorDialog::ResizeCanvas { size, position } => {
                     ui.heading(tr("Resize canvas"));
                     ui.label(tr(
                         "Changes the space around the layers, not the layers themselves.",
                     ));
                     size_fields(ui, size, None);
+                    position_grid(ui, position);
                     buttons(ui, tr("Resize"), None, &mut answer);
                 }
                 EditorDialog::Unsaved(_) => {
@@ -70,7 +76,7 @@ impl Editor {
             answer.get_or_insert(Answer::Cancel);
         }
         let is_too_large = match dialog {
-            EditorDialog::ResizeImage { size, .. } | EditorDialog::ResizeCanvas { size } => {
+            EditorDialog::ResizeImage { size, .. } | EditorDialog::ResizeCanvas { size, .. } => {
                 !Document::allows(size)
             }
             _ => false,
@@ -91,13 +97,15 @@ impl Editor {
                 self.edit(|document| document.resize(*size));
                 self.selection = None;
             }
-            (EditorDialog::ResizeCanvas { size }, Answer::Confirm) => {
+            (EditorDialog::ResizeCanvas { size, position }, Answer::Confirm) => {
                 let old = self.document().canvas();
-                // Grows and shrinks evenly on both sides, in whole pixels.
-                let shift = |old: u32, new: u32| ((old as f32 - new as f32) / 2.0).floor();
+                // In whole pixels, so that nothing gets blurry.
+                let shift = |old: u32, new: u32, position: u8| {
+                    ((old as f32 - new as f32) * f32::from(position) / 2.0).floor()
+                };
                 let origin = document::Point::new(
-                    shift(old.width, size.width),
-                    shift(old.height, size.height),
+                    shift(old.width, size.width, position.0),
+                    shift(old.height, size.height, position.1),
                 );
                 self.edit(|document| document.crop(origin, *size));
                 self.selection = None;
@@ -129,23 +137,20 @@ impl Editor {
             }
         });
         if *format == Format::Jpeg {
-            ui.add(egui::Slider::new(quality, 1..=100).text(tr("Quality")));
+            let mut value = f32::from(*quality) / 100.0;
+            let hint = tr("Lower quality makes smaller files");
+            SliderRow::percent(tr("Quality"), hint, 0.01, 0.92).show(ui, &mut value);
+            *quality = (value * 100.0).round() as u8;
             ui.weak(tr(
                 "JPEG has no transparency; transparent areas become white.",
             ));
         }
-        ui.add(
-            egui::Slider::new(scale, 1.0..=100.0)
-                .suffix("%")
-                .fixed_decimals(0)
-                .text(tr("Size")),
-        );
+        let mut value = *scale / 100.0;
+        let hint = tr("Compared to the canvas");
+        SliderRow::percent(tr("Size"), hint, 0.01, 1.0).show(ui, &mut value);
+        *scale = value * 100.0;
         let scaled = |side: u32| ((side as f32 * *scale / 100.0).round() as u32).max(1);
-        ui.weak(format!(
-            "{} × {} px",
-            scaled(canvas.width),
-            scaled(canvas.height)
-        ));
+        ui.weak(size_text(scaled(canvas.width), scaled(canvas.height)));
         if *format == Format::Bmp && !self.metadata.is_empty() {
             ui.weak(tr("BMP can't store camera data such as date and exposure."));
         }
@@ -171,25 +176,72 @@ impl Editor {
     pub(super) fn open_resize_canvas(&mut self) {
         self.dialog = Some(EditorDialog::ResizeCanvas {
             size: self.document().canvas(),
+            position: (1, 1),
         });
     }
 }
 
+/// The size compared to the original one.
+fn percent_field(ui: &mut Ui, size: &mut Size, original: Size) {
+    let max = MAX_SIDE as f32 / original.width.max(original.height) as f32 * 100.0;
+    let mut percent = size.width as f32 / original.width as f32 * 100.0;
+    ui.horizontal(|ui| {
+        ui.label(tr("In percent"));
+        let field = egui::DragValue::new(&mut percent)
+            .range(0.1..=max)
+            // Or small sizes would be changed while they are typed into the other fields.
+            .clamp_existing_to_range(false)
+            .max_decimals(1)
+            .suffix("%");
+        if ui.add(field).changed() {
+            let scaled =
+                |side: u32| ((side as f32 * percent / 100.0).round() as u32).clamp(1, MAX_SIDE);
+            *size = Size::new(scaled(original.width), scaled(original.height));
+        }
+    });
+}
+
+/// Lets the user choose at which side or corner the picture stays.
+fn position_grid(ui: &mut Ui, position: &mut (u8, u8)) {
+    ui.horizontal(|ui| {
+        ui.label(tr("Position of the picture"));
+        egui::Grid::new("position")
+            .min_col_width(0.0)
+            .spacing([3.0, 3.0])
+            .show(ui, |ui| {
+                for y in 0..3 {
+                    for x in 0..3 {
+                        let is_chosen = *position == (x, y);
+                        let button = egui::Button::selectable(is_chosen, "")
+                            .frame_when_inactive(true)
+                            .min_size([22.0, 22.0].into());
+                        if ui.add(button).clicked() {
+                            *position = (x, y);
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+    });
+}
+
 /// `aspect` is a size whose proportions must be kept.
 fn size_fields(ui: &mut Ui, size: &mut Size, aspect: Option<Size>) {
-    let field = |ui: &mut Ui, value: &mut u32| {
-        ui.add(
-            egui::DragValue::new(value)
-                .range(1..=MAX_SIDE)
-                .suffix(" px"),
-        )
-        .changed()
+    // Neither side may outgrow the limit, or the proportions would get lost.
+    let limits = aspect.map_or(Size::new(MAX_SIDE, MAX_SIDE), |aspect| {
+        let longest = u64::from(aspect.width.max(aspect.height));
+        let limit = |side| (u64::from(MAX_SIDE) * u64::from(side) / longest).max(1) as u32;
+        Size::new(limit(aspect.width), limit(aspect.height))
+    });
+    let field = |ui: &mut Ui, value: &mut u32, limit: u32| {
+        ui.add(egui::DragValue::new(value).range(1..=limit).suffix(" px"))
+            .changed()
     };
     ui.horizontal(|ui| {
         ui.label(tr("Width"));
-        let width_changed = field(ui, &mut size.width);
+        let width_changed = field(ui, &mut size.width, limits.width);
         ui.label(tr("Height"));
-        let height_changed = field(ui, &mut size.height);
+        let height_changed = field(ui, &mut size.height, limits.height);
         if let Some(aspect) = aspect {
             let ratio = f64::from(aspect.width) / f64::from(aspect.height);
             let limit = |side: f64| side.round().clamp(1.0, f64::from(MAX_SIDE)) as u32;
@@ -208,7 +260,9 @@ fn size_fields(ui: &mut Ui, size: &mut Size, aspect: Option<Size>) {
 fn buttons(ui: &mut Ui, confirm: &str, alternative: Option<&str>, answer: &mut Option<Answer>) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let size = [90.0, 30.0].into();
-        let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+        // Enter presses the focused button instead, if there is one.
+        let is_free = ui.memory(|memory| memory.focused().is_none());
+        let enter = is_free && ui.input(|input| input.key_pressed(egui::Key::Enter));
         let button = egui::Button::new(confirm).min_size(size).selected(true);
         if ui.add(button).clicked() || enter {
             *answer = Some(Answer::Confirm);

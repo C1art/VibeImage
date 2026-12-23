@@ -428,15 +428,17 @@ impl App {
 
         let size = surface.size();
         let pixel_size = [size[0] as u32, size[1] as u32];
-        let image = match &self.editor {
-            Some(editor) => editor.canvas_image(),
-            None if self.gallery.is_some() => None,
+        let images: Vec<_> = match &self.editor {
+            Some(editor) => editor.canvas_images().collect(),
+            None if self.gallery.is_some() => Vec::new(),
             None => self
                 .shown
                 .as_ref()
-                .map(|shown| (&shown.image.gpu, shown.view.placement(), shown.view.scale())),
+                .map(|shown| (&shown.image.gpu, shown.view.placement(), shown.view.scale()))
+                .into_iter()
+                .collect(),
         };
-        if let Some((image, placement, scale)) = image {
+        for &(image, placement, scale) in &images {
             let scale_factor = window.scale_factor() as f32;
             let view = image_view(placement, scale, size, scale_factor, dark);
             gpu.renderer.set_view(image, &view);
@@ -463,7 +465,7 @@ impl App {
                     ..Default::default()
                 })
                 .forget_lifetime();
-            if let Some((image, ..)) = image {
+            for (image, ..) in &images {
                 gpu.renderer.draw(&mut pass, image);
             }
             if let Some(interface) = &self.interface {

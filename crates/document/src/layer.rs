@@ -3,7 +3,7 @@ use std::sync::Arc;
 use pixels::{PixelBuffer, Rgba8, Size};
 use serde::{Deserialize, Serialize};
 
-use crate::{Adjustments, Curves, Filters, Levels, Mask, Retouch, Transform};
+use crate::{Adjustments, Curves, Effects, Filters, Levels, Mask, Retouch, Transform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -19,16 +19,26 @@ pub enum BlendMode {
     Overlay,
     Darken,
     Lighten,
+    HardLight,
+    SoftLight,
+    ColorDodge,
+    ColorBurn,
+    Difference,
 }
 
 impl BlendMode {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 11] = [
         Self::Normal,
         Self::Multiply,
         Self::Screen,
         Self::Overlay,
         Self::Darken,
         Self::Lighten,
+        Self::HardLight,
+        Self::SoftLight,
+        Self::ColorDodge,
+        Self::ColorBurn,
+        Self::Difference,
     ];
 }
 
@@ -77,6 +87,9 @@ pub struct ShapeContent {
     pub color: Rgba8,
     /// Outline width; `None` fills the shape. Lines and arrows need a width.
     pub stroke_width: Option<f32>,
+    /// Rounds the corners of rectangles.
+    #[serde(default)]
+    pub corner_radius: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +128,7 @@ pub struct Layer {
     pub levels: Levels,
     pub curves: Curves,
     pub filters: Filters,
+    pub effects: Effects,
     pub mask: Option<Mask>,
 }
 
