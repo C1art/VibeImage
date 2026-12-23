@@ -31,7 +31,8 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Tasks]
-Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+; Setup remembers tasks, so on updates this would bring back a shortcut that the user has deleted.
+Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked; Check: not IsUpdate
 Name: associate; Description: "Offer VibeImage for opening image files"
 
 [Files]
@@ -124,3 +125,10 @@ Root: HKA; Tasks: associate; Subkey: "Software\Classes\.srw\OpenWithProgids"; Va
 [Run]
 Filename: "{app}\vibeimage.exe"; Description: "{cm:LaunchProgram,VibeImage}"; Flags: nowait postinstall
 Filename: "ms-settings:defaultapps?registeredAppUser=VibeImage"; Description: "Choose VibeImage as the default image viewer"; Tasks: associate; Flags: shellexec nowait postinstall skipifsilent unchecked
+
+[Code]
+function IsUpdate(): Boolean;
+begin
+  Result := RegKeyExists(HKCU, ExpandConstant(
+    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1'));
+end;

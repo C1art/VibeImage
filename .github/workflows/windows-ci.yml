@@ -93,10 +93,18 @@ jobs:
         run: |
           $setup = Get-ChildItem target\installer\*-setup.exe | Select-Object -First 1
           # Setup starts the app when it is done, so -Wait would wait for that one as well.
-          $install = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -PassThru
-          $install.WaitForExit()
-          Start-Sleep 3
-          Get-Process vibeimage | Stop-Process
+          function Install($options) {
+            $install = Start-Process $setup -ArgumentList (@("/VERYSILENT", "/SUPPRESSMSGBOXES") + $options) -PassThru
+            $install.WaitForExit()
+            Start-Sleep 3
+            Get-Process vibeimage | Stop-Process
+          }
+          $shortcut = Join-Path ([Environment]::GetFolderPath("Desktop")) "VibeImage.lnk"
+          Install "/MERGETASKS=desktopicon"
+          if (-not (Test-Path $shortcut)) { Write-Error "The desktop shortcut is missing"; exit 1 }
+          Remove-Item $shortcut
+          Install @()
+          if (Test-Path $shortcut) { Write-Error "Updating restored a deleted shortcut"; exit 1 }
           $folder = "$env:LOCALAPPDATA\Programs\VibeImage"
           $image = Resolve-Path tests\fixtures\scene.png
           $app = Start-Process "$folder\vibeimage.exe" -ArgumentList "`"$image`"" -PassThru
