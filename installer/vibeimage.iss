@@ -122,6 +122,11 @@ Root: HKA; Tasks: associate; Subkey: "Software\Classes\.pef\OpenWithProgids"; Va
 Root: HKA; Tasks: associate; Subkey: "Software\VibeImage\Capabilities\FileAssociations"; ValueType: string; ValueName: ".srw"; ValueData: "VibeImage.Image"
 Root: HKA; Tasks: associate; Subkey: "Software\Classes\.srw\OpenWithProgids"; ValueType: string; ValueName: "VibeImage.Image"; ValueData: ""; Flags: uninsdeletevalue
 
+[UninstallDelete]
+; Models for the editor, which the app downloads when they are first needed.
+Type: filesandordirs; Name: "{localappdata}\VibeImage\models"
+Type: dirifempty; Name: "{localappdata}\VibeImage"
+
 [Run]
 Filename: "{app}\vibeimage.exe"; Description: "{cm:LaunchProgram,VibeImage}"; Flags: nowait postinstall
 Filename: "ms-settings:defaultapps?registeredAppUser=VibeImage"; Description: "Choose VibeImage as the default image viewer"; Tasks: associate; Flags: shellexec nowait postinstall skipifsilent unchecked

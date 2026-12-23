@@ -1,4 +1,9 @@
-use std::{collections::HashMap, io, iter, sync::Arc, thread};
+use std::{
+    collections::HashMap,
+    io, iter,
+    sync::{Arc, atomic::AtomicBool},
+    thread,
+};
 
 use compose::{Composer, PixelArea, scaled_canvas};
 use crossbeam_channel::{Receiver, Sender};
@@ -7,6 +12,7 @@ use pixels::{BufferError, PixelBuffer, Rgba8, Size};
 use render::{GpuImage, Renderer};
 
 use super::{
+    background::RemovalEvent,
     selection::Combine,
     tones::{Histogram, histogram, tonal_range},
 };
@@ -57,6 +63,11 @@ pub enum WorkerEvent {
     Selected(Vec<Vec<Point>>, Combine),
     /// The darkest and brightest colors of a layer.
     TonalRange(LayerId, (f32, f32)),
+    /// How removing a background is going.
+    Removal {
+        cancelled: Arc<AtomicBool>,
+        event: RemovalEvent,
+    },
     Fonts(Vec<String>),
     Failed(String),
 }

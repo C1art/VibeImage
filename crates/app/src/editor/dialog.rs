@@ -6,11 +6,13 @@ use pixels::Size;
 
 use super::{
     Close, Editor, EditorAction, ExportSettings,
+    background::RemovalStep,
     tool::EXPORT_FORMATS,
     widgets::{SliderRow, size_text},
 };
 
 const MAX_SIDE: u32 = 30_000;
+const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(90.0, 30.0);
 
 #[derive(Clone, Debug)]
 pub enum EditorDialog {
@@ -24,12 +26,13 @@ pub enum EditorDialog {
         size: Size,
         position: (u8, u8),
     },
+    RemoveBackground(RemovalStep),
     Unsaved(Close),
 }
 
 /// How a dialog was answered.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Answer {
+pub enum Answer {
     Confirm,
     Alternative,
     Cancel,
@@ -62,6 +65,9 @@ impl Editor {
                     size_fields(ui, size, None);
                     position_grid(ui, position);
                     buttons(ui, tr("Resize"), None, &mut answer);
+                }
+                EditorDialog::RemoveBackground(step) => {
+                    self.show_background_removal(ui, step, &mut answer);
                 }
                 EditorDialog::Unsaved(_) => {
                     ui.heading(tr("Save your changes?"));
@@ -110,6 +116,11 @@ impl Editor {
                 self.edit(|document| document.crop(origin, *size));
                 self.selection = None;
             }
+            (EditorDialog::RemoveBackground(step), Answer::Confirm) => {
+                let may_download = matches!(step, RemovalStep::AskToDownload);
+                self.start_background_removal(may_download);
+            }
+            (EditorDialog::RemoveBackground(_), _) => self.cancel_background_removal(),
             (EditorDialog::Unsaved(close), Answer::Confirm) => {
                 actions.push(EditorAction::SaveProject {
                     choose_path: false,
@@ -257,9 +268,25 @@ fn size_fields(ui: &mut Ui, size: &mut Size, aspect: Option<Size>) {
     }
 }
 
-fn buttons(ui: &mut Ui, confirm: &str, alternative: Option<&str>, answer: &mut Option<Answer>) {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let size = [90.0, 30.0].into();
+/// Doesn't claim more height than it needs, or dialogs whose content shrinks would keep a gap.
+fn button_row(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    let size = egui::Vec2::new(ui.available_width(), BUTTON_SIZE.y);
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, layout, content);
+}
+
+pub fn cancel_button(ui: &mut Ui, answer: &mut Option<Answer>) {
+    button_row(ui, |ui| {
+        let button = egui::Button::new(tr("Cancel")).min_size(BUTTON_SIZE);
+        if ui.add(button).clicked() {
+            *answer = Some(Answer::Cancel);
+        }
+    });
+}
+
+pub fn buttons(ui: &mut Ui, confirm: &str, alternative: Option<&str>, answer: &mut Option<Answer>) {
+    button_row(ui, |ui| {
+        let size = BUTTON_SIZE;
         // Enter presses the focused button instead, if there is one.
         let is_free = ui.memory(|memory| memory.focused().is_none());
         let enter = is_free && ui.input(|input| input.key_pressed(egui::Key::Enter));

@@ -5,6 +5,8 @@ use egui_phosphor::regular as icon;
 use library::EditorSettings;
 use pixels::{Rgba8, Size};
 
+use super::background::RemovalSettings;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Move,
@@ -160,6 +162,7 @@ pub struct ToolSettings {
     /// How far colors may differ for the magic wand, from 0 to 1.
     pub tolerance: f32,
     pub wand_everywhere: bool,
+    pub removal: RemovalSettings,
     pub shape: ShapeKind,
     pub shape_filled: bool,
     pub shape_stroke: f32,
@@ -183,6 +186,7 @@ impl ToolSettings {
             selector: Selector::Rectangle,
             tolerance: 0.12,
             wand_everywhere: false,
+            removal: RemovalSettings::default(),
             shape: ShapeKind::Rectangle,
             shape_filled: true,
             shape_stroke: f32::from(saved.thickness).clamp(1.0, 500.0),

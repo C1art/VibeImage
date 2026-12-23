@@ -6,6 +6,7 @@ use egui_phosphor::regular as icon;
 
 use super::{
     Editor, EditorAction,
+    background::has_background,
     widgets::{enabled_icon_button, icon_button, menu_entry},
 };
 use crate::language::tr;
@@ -225,6 +226,12 @@ impl Editor {
         }
         if menu_entry(ui, true, icon::COPY, tr("Duplicate"), "Ctrl+J") {
             self.duplicate();
+        }
+        ui.separator();
+        let can_remove = self.selected_layer().is_some_and(has_background);
+        let remove = tr("Remove background…");
+        if menu_entry(ui, can_remove, icon::USER_FOCUS, remove, "") {
+            self.open_background_removal();
         }
         ui.separator();
         let to_top = tr("Move to the top");

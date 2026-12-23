@@ -5,7 +5,7 @@ use document::{
     Obscure, Outline, Point, Region, RegionShape, Retouch, Shadow, ShapeContent, ShapeKind, Stroke,
     StrokeMode, TextContent, read_project, write_project,
 };
-use pixels::{PixelBuffer, QuarterTurn, Rgba8, Size};
+use pixels::{Coverage, PixelBuffer, QuarterTurn, Rgba8, Size};
 
 fn image(size: Size) -> Arc<PixelBuffer> {
     Arc::new(PixelBuffer::filled(size, Rgba8([10, 20, 30, 128])).unwrap())
@@ -60,6 +60,7 @@ fn document_of_version_1() -> Document {
     layer.mask = Some(Mask {
         enabled: true,
         starts_hidden: true,
+        shape: None,
         strokes: vec![stroke(StrokeMode::Paint)],
     });
     layer.retouches = vec![
@@ -93,6 +94,14 @@ fn full_document() -> Document {
         clip: Some(region.clone()),
         ..Stroke::clone(&stroke(StrokeMode::Paint))
     };
+    layer.mask = Some(Mask {
+        enabled: true,
+        starts_hidden: false,
+        shape: Some(Arc::new(
+            Coverage::new(Size::new(3, 2), vec![0, 1, 127, 128, 254, 255]).unwrap(),
+        )),
+        strokes: vec![stroke(StrokeMode::Erase)],
+    });
     layer.retouches = vec![
         Retouch::Stroke(Arc::new(clipped)),
         Retouch::Fill {

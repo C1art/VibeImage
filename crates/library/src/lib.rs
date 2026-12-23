@@ -8,4 +8,4 @@ mod store;
 pub use error::LibraryError;
 pub use recent::RecentFiles;
 pub use settings::{EditorSettings, LanguageChoice, Settings, ThemeChoice, WheelAction};
-pub use store::{Library, data_folder};
+pub use store::{Library, data_folder, models_folder};

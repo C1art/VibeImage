@@ -6,7 +6,7 @@ use document::{
     Outline, Point, Region, RegionShape, Retouch, Shadow, ShapeContent, ShapeKind, Stroke,
     StrokeMode, TextContent,
 };
-use pixels::{PixelBuffer, Rgba8, Size};
+use pixels::{Coverage, PixelBuffer, Rgba8, Size};
 
 const RED: Rgba8 = Rgba8([255, 0, 0, 255]);
 const BLUE: Rgba8 = Rgba8([0, 0, 255, 255]);
@@ -146,6 +146,7 @@ fn masks_hide_and_reveal() {
     document.layer_mut(id).unwrap().mask = Some(Mask {
         enabled: true,
         starts_hidden: true,
+        shape: None,
         strokes: vec![
             stroke(StrokeMode::Paint, &[(5.0, 10.0), (15.0, 10.0)], 8.0, 1.0),
             stroke(StrokeMode::Erase, &[(15.0, 10.0)], 4.0, 1.0),
@@ -154,6 +155,39 @@ fn masks_hide_and_reveal() {
     let result = render(&document);
     let alpha = |x, y| result.get(x, y).unwrap().0[3];
     assert_eq!((alpha(5, 10), alpha(15, 10), alpha(5, 1)), (255, 0, 0));
+}
+
+#[test]
+fn shapes_of_masks_line_up_at_every_size() {
+    let size = Size::new(3000, 2000);
+    let mut document =
+        Document::from_image("Photo", Arc::new(PixelBuffer::filled(size, RED).unwrap()));
+    let id = document.layers()[0].id();
+    let values = (0..3000 * 2000)
+        .map(|index| if index % 3000 < 1200 { 0 } else { 200 })
+        .collect();
+    document.layer_mut(id).unwrap().mask = Some(Mask {
+        enabled: true,
+        starts_hidden: false,
+        shape: Some(Arc::new(Coverage::new(size, values).unwrap())),
+        strokes: vec![stroke(StrokeMode::Paint, &[(400.0, 400.0)], 80.0, 1.0)],
+    });
+    for scale in [1.0, 0.25] {
+        // Asking for a part of the image exercises a mask that doesn't start at its corner.
+        let whole = PixelArea::whole(scaled_canvas(&document, scale));
+        let area = PixelArea {
+            left: whole.right / 5,
+            ..whole
+        };
+        let result = Composer::new().preview(&document, scale, area).unwrap();
+        let alpha = |x: f32, y: f32| {
+            let (x, y) = ((x * scale) as u32 - area.left as u32, (y * scale) as u32);
+            result.get(x, y).unwrap().0[3]
+        };
+        assert_eq!((alpha(1190.0, 900.0), alpha(1210.0, 900.0)), (0, 200));
+        assert_eq!(alpha(2996.0, 1996.0), 200);
+    }
+    assert_eq!(render(&document).get(400, 400), Some(RED));
 }
 
 #[test]
@@ -351,6 +385,7 @@ fn changes() -> Vec<(&'static str, Change)> {
             l.mask = Some(Mask {
                 enabled: true,
                 starts_hidden: false,
+                shape: None,
                 strokes: vec![stroke(StrokeMode::Erase, &[(200.0, 150.0)], 90.0, 0.2)],
             });
         }),
@@ -520,6 +555,7 @@ fn erasing_and_masking_follow_the_opacity_of_the_brush() {
     layer.mask = Some(Mask {
         enabled: true,
         starts_hidden: false,
+        shape: None,
         strokes: vec![faint(StrokeMode::Erase)],
     });
     // Eighty percent, twice.

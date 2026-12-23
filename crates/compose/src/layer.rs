@@ -352,7 +352,7 @@ fn finish(
         blur::sharpen(&mut pixels, layer.filters.sharpen, mean)?;
         if let Some(mask) = mask {
             let origin = Point::new(area.left as f32, area.top as f32);
-            retouch::apply_mask(&mut pixels, mask, scale, origin);
+            retouch::apply_mask(&mut pixels, mask, edited.size(), scale, origin);
         }
         Arc::new(pixels)
     };

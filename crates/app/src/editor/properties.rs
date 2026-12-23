@@ -10,6 +10,7 @@ use pixels::Rgba8;
 
 use super::{
     Editor,
+    background::has_background,
     color::color_button,
     geometry::bounds,
     widgets::{Change, SliderRow, icon_button, row_label},
@@ -345,9 +346,20 @@ impl Editor {
                     tr("Then paint with the eraser to hide and with the brush to show"),
                 )
             };
-            if ui.button(text).on_hover_text(hint).clicked() {
-                self.add_mask(id);
-            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(text).on_hover_text(hint).clicked() {
+                    self.add_mask(id);
+                }
+                let hint = tr("Makes a mask that shows only the subject");
+                if has_background(layer)
+                    && ui
+                        .button(tr("Remove background…"))
+                        .on_hover_text(hint)
+                        .clicked()
+                {
+                    self.open_background_removal();
+                }
+            });
             return;
         };
         let mut enabled = mask.enabled;
@@ -386,6 +398,7 @@ impl Editor {
         self.edit_layer(id, |layer| {
             if let Some(mask) = &mut layer.mask {
                 mask.strokes.clear();
+                mask.shape = None;
                 mask.starts_hidden = starts_hidden;
             }
         });

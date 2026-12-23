@@ -230,6 +230,7 @@ impl Editor {
                     enabled: true,
                     starts_hidden: true,
                     strokes: vec![Arc::new(covering_stroke(region))],
+                    ..Mask::default()
                 });
             }
         });

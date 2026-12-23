@@ -1,5 +1,7 @@
+use std::ops::Range;
+
 use document::{Mask, Obscure, Point, Region, Retouch, Stroke, StrokeMode};
-use pixels::{BufferError, PixelBuffer, Rgba8, Size};
+use pixels::{BufferError, Coverage, PixelBuffer, Rgba8, Size};
 use rayon::prelude::*;
 
 use crate::{
@@ -113,14 +115,26 @@ fn scaled_region(region: &Region, scale: Point) -> Region {
     }
 }
 
-/// `origin` is where the image starts within the content, whose size has been multiplied by
-/// `scale`.
-pub(crate) fn apply_mask(image: &mut PixelBuffer, mask: &Mask, scale: Point, origin: Point) {
-    if !mask.enabled || (mask.strokes.is_empty() && !mask.starts_hidden) {
+/// `origin` is where the image starts within the content, whose size is `content` after having
+/// been multiplied by `scale`.
+pub(crate) fn apply_mask(
+    image: &mut PixelBuffer,
+    mask: &Mask,
+    content: Size,
+    scale: Point,
+    origin: Point,
+) {
+    let is_plain = mask.strokes.is_empty() && mask.shape.is_none();
+    if !mask.enabled || (is_plain && !mask.starts_hidden) {
         return;
     }
-    let start = if mask.starts_hidden { 0.0 } else { 1.0 };
-    let mut visibility = vec![start; image.pixels().len()];
+    let mut visibility = match &mask.shape {
+        Some(shape) => stretched(shape, content, image.size(), origin),
+        None => {
+            let start = if mask.starts_hidden { 0.0 } else { 1.0 };
+            vec![start; image.pixels().len()]
+        }
+    };
     for stroke in &mask.strokes {
         let target = match stroke.mode {
             StrokeMode::Paint => 1.0,
@@ -141,6 +155,41 @@ pub(crate) fn apply_mask(image: &mut PixelBuffer, mask: &Mask, scale: Point, ori
         .par_iter_mut()
         .zip(visibility)
         .for_each(|(pixel, visibility)| pixel[3] = scale_alpha(pixel[3], visibility));
+}
+
+/// The part of `shape`, stretched to the size of the content, that an image of `size` at `origin`
+/// covers. Every pixel gets the average of what it stands for.
+fn stretched(shape: &Coverage, content: Size, size: Size, origin: Point) -> Vec<f32> {
+    let spans = |length: u32, origin: f32, content: u32, available: u32| -> Vec<Range<usize>> {
+        let ratio = f64::from(available) / f64::from(content.max(1));
+        let last = available.saturating_sub(1) as usize;
+        (0..length)
+            .map(|index| {
+                let start = f64::from(index) + f64::from(origin);
+                let first = ((start * ratio + 1e-3) as usize).min(last);
+                let end = ((start + 1.0) * ratio - 1e-3).ceil() as usize;
+                first..end.clamp(first + 1, last + 1)
+            })
+            .collect()
+    };
+    let columns = spans(size.width, origin.x, content.width, shape.size().width);
+    let rows = spans(size.height, origin.y, content.height, shape.size().height);
+    let stride = shape.size().width as usize;
+    let mut result = vec![0.0; size.width as usize * size.height as usize];
+    result
+        .par_chunks_mut(size.width.max(1) as usize)
+        .zip(rows)
+        .for_each(|(target, rows)| {
+            for (target, columns) in target.iter_mut().zip(&columns) {
+                let sum: u32 = rows
+                    .clone()
+                    .flat_map(|row| &shape.values()[row * stride..][columns.clone()])
+                    .map(|value| u32::from(*value))
+                    .sum();
+                *target = sum as f32 / (rows.len() * columns.len() * 255) as f32;
+            }
+        });
+    result
 }
 
 fn apply_stroke(image: &mut PixelBuffer, stroke: &Stroke) {

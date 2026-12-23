@@ -1,5 +1,6 @@
 //! The layer editor. Nothing here runs or loads until the user opens it.
 
+mod background;
 mod bars;
 mod canvas;
 mod color;
@@ -19,7 +20,12 @@ mod tool;
 mod widgets;
 mod worker;
 
-use std::{collections::HashMap, io, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering},
+};
 
 use codec::Metadata;
 use compose::PixelArea;
@@ -30,6 +36,7 @@ use render::Renderer;
 
 use crate::tf;
 use crate::view::View;
+use background::Removal;
 use canvas::Drag;
 use dialog::EditorDialog;
 use geometry::Area;
@@ -93,6 +100,9 @@ pub struct Editor {
     /// Revision, scale and area of the last preview that was asked for.
     requested: Option<(u64, f32, PixelArea)>,
     worker: PreviewWorker,
+    /// For other threads that work for the editor.
+    report: Arc<dyn Fn(WorkerEvent) + Send + Sync>,
+    removal: Option<Removal>,
     preview: Option<Preview>,
     /// The whole canvas in less detail, behind the preview.
     overview: Option<Preview>,
@@ -141,8 +151,10 @@ impl Editor {
         source: EditorSource,
         saved: &EditorSettings,
         renderer: Arc<Renderer>,
-        report: impl Fn(WorkerEvent) + Send + 'static,
+        report: impl Fn(WorkerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
+        let report: Arc<dyn Fn(WorkerEvent) + Send + Sync> = Arc::new(report);
+        let for_worker = Arc::clone(&report);
         Ok(Self {
             name: source.name,
             project_path: source.project_path,
@@ -152,7 +164,9 @@ impl Editor {
             history: History::new(source.document),
             revision: 0,
             requested: None,
-            worker: PreviewWorker::start(renderer, report)?,
+            worker: PreviewWorker::start(renderer, move |event| for_worker(event))?,
+            report,
+            removal: None,
             preview: None,
             overview: None,
             histogram: None,
@@ -239,6 +253,13 @@ impl Editor {
             WorkerEvent::TonalRange(id, range) => {
                 self.finish_auto_levels(id, range);
                 None
+            }
+            WorkerEvent::Removal { cancelled, event } => {
+                if cancelled.load(Ordering::Relaxed) {
+                    None
+                } else {
+                    self.on_removal_event(event)
+                }
             }
             WorkerEvent::Fonts(fonts) => {
                 self.fonts = fonts;

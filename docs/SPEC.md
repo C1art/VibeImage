@@ -53,6 +53,7 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Brush and eraser with straight lines, color picker, recent colors
 - [x] Clone tool, and healing of spots and scratches
 - [x] Layer masks, made from a selection or painted with brush and eraser
+- [x] Remove the background with a mask: simple for plain backgrounds, or with AI for photos (Silueta, downloaded on first use after asking, runs on the PC; the download has not been tried on Windows)
 
 ## App and release
 

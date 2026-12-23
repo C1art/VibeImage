@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pixels::Rgba8;
+use pixels::{Coverage, Rgba8};
 use serde::{Deserialize, Serialize};
 
 use crate::{Point, layer::color};
@@ -102,5 +102,9 @@ pub struct Mask {
     pub enabled: bool,
     /// Whether the layer starts out hidden instead of visible.
     pub starts_hidden: bool,
+    /// What is visible to start with instead, stretched over the content. Projects store it as
+    /// one of their images.
+    #[serde(skip)]
+    pub shape: Option<Arc<Coverage>>,
     pub strokes: Vec<Arc<Stroke>>,
 }

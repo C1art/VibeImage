@@ -7,6 +7,7 @@ use pixels::QuarterTurn;
 
 use super::{
     Close, Editor, EditorAction,
+    background::has_background,
     color::color_button,
     commands::{Align, ObscureKind},
     content::shape_name,
@@ -196,6 +197,11 @@ impl Editor {
             self.flip_canvas(FlipAxis::Vertical);
         }
         ui.separator();
+        let can_remove = self.selected_layer().is_some_and(has_background);
+        let remove = tr("Remove background…");
+        if menu_entry(ui, can_remove, icon::USER_FOCUS, remove, "") {
+            self.open_background_removal();
+        }
         let has_several = self.document().layers().len() > 1;
         if menu_entry(ui, has_several, icon::STACK, tr("Merge all layers"), "") {
             actions.push(self.merge_all());

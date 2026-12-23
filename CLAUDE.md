@@ -21,6 +21,7 @@ Priorities, in order: fast startup and low resource use, clean modern UI, featur
 - GPU: `wgpu` (DX12, Vulkan fallback), WGSL shaders
 - Image formats: `image`; Windows Imaging Component (WIC) for HEIC, AVIF and camera RAW
 - Pixel work: `rayon`, `fast_image_resize`
+- AI models: `rten` (ONNX), downloaded on demand after asking, run locally
 - Concurrency: `crossbeam` channels
 - Persistence: `serde` + `serde_json`
 - Windows APIs: `windows` crate, `cfg(windows)` only
@@ -35,10 +36,11 @@ Cargo workspace:
 - `crates/render/` — draws images to the screen with `wgpu`; shaders in `render/shaders/*.wgsl`
 - `crates/compose/` — turns a document into final pixels on the CPU
 - `crates/document/` — layers, edits, undo, and the layered project format (pure logic, no file I/O)
+- `crates/cutout/` — tells the subject of an image from its background, by color or with an AI model
 - `crates/codec/` — decodes and encodes image files, including metadata
 - `crates/pixels/` — shared pixel buffer, color and geometry types
 - `crates/library/` — settings and recent files in `%APPDATA%\VibeImage`
-- `crates/update/` — update check and installer download
+- `crates/update/` — update check and verified downloads
 - `installer/` — Inno Setup script
 - `.github/workflows/windows-ci.yml` — builds, lints and tests on Windows
 - `tests/fixtures/` — small images for tests

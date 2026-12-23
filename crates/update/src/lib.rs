@@ -1,4 +1,4 @@
-//! Update check and installer download.
+//! Update check, and downloads that are checked before anything uses them.
 
 use std::{
     fmt, fs, io,
@@ -31,8 +31,9 @@ pub enum UpdateError {
     Io(io::Error),
     /// GitHub's answer wasn't what the app understands.
     UnexpectedAnswer(String),
-    /// The downloaded installer isn't the published one.
+    /// The downloaded file isn't the expected one.
     WrongChecksum,
+    Cancelled,
 }
 
 impl fmt::Display for UpdateError {
@@ -41,6 +42,7 @@ impl fmt::Display for UpdateError {
             Self::Network(error) => write!(f, "{error}"),
             Self::Io(error) => write!(f, "{error}"),
             Self::UnexpectedAnswer(reason) => write!(f, "unexpected answer: {reason}"),
+            Self::Cancelled => write!(f, "the download was cancelled"),
             Self::WrongChecksum => write!(f, "the download is damaged"),
         }
     }
@@ -114,29 +116,58 @@ fn find_update(release: Release, current: &Version) -> Result<Option<Update>, Up
 
 /// Downloads the installer into `folder` and checks that it is the published file.
 pub fn download(update: &Update, folder: &Path) -> Result<PathBuf, UpdateError> {
-    fs::create_dir_all(folder)?;
     let path = folder.join(format!("VibeImage-{}{INSTALLER_SUFFIX}", update.version));
-    let mut response = agent().get(&update.installer_url).call()?;
-    let result = write_verified(
-        response
-            .body_mut()
-            .with_config()
-            .limit(MAX_INSTALLER_BYTES)
-            .reader(),
-        &path,
-        &update.sha256,
-    );
-    if result.is_err() {
-        // Nobody should run a damaged installer by accident.
-        let _ = fs::remove_file(&path);
-    }
-    result.map(|()| path)
+    // Nobody should run an outdated or damaged installer by accident.
+    let _ = fs::remove_file(&path);
+    let download = Download {
+        url: &update.installer_url,
+        sha256: &update.sha256,
+        max_bytes: MAX_INSTALLER_BYTES,
+    };
+    download.save(&path, |_| true)?;
+    Ok(path)
 }
 
-fn write_verified(mut source: impl Read, path: &Path, sha256: &str) -> Result<(), UpdateError> {
+/// A file whose content is known in advance.
+#[derive(Clone, Copy, Debug)]
+pub struct Download<'a> {
+    pub url: &'a str,
+    /// In lowercase hexadecimal.
+    pub sha256: &'a str,
+    pub max_bytes: u64,
+}
+
+impl Download<'_> {
+    /// Only a complete and correct file ever appears at `path`.
+    ///
+    /// `progress` gets the number of bytes so far, and returns whether to go on.
+    pub fn save(&self, path: &Path, progress: impl FnMut(u64) -> bool) -> Result<(), UpdateError> {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let mut response = agent().get(self.url).call()?;
+        let body = response.body_mut().with_config().limit(self.max_bytes);
+        // Always the same name, so that nothing piles up when the app is closed too early.
+        let unfinished = path.with_extension("part");
+        let result = write_verified(body.reader(), &unfinished, self.sha256, progress)
+            .and_then(|()| Ok(fs::rename(&unfinished, path)?));
+        if result.is_err() {
+            let _ = fs::remove_file(&unfinished);
+        }
+        result
+    }
+}
+
+fn write_verified(
+    mut source: impl Read,
+    path: &Path,
+    sha256: &str,
+    mut progress: impl FnMut(u64) -> bool,
+) -> Result<(), UpdateError> {
     let mut file = fs::File::create(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 64 * 1024];
+    let mut total = 0;
     loop {
         let length = source.read(&mut buffer)?;
         if length == 0 {
@@ -144,18 +175,26 @@ fn write_verified(mut source: impl Read, path: &Path, sha256: &str) -> Result<()
         }
         hasher.update(&buffer[..length]);
         file.write_all(&buffer[..length])?;
+        total += length as u64;
+        if !progress(total) {
+            return Err(UpdateError::Cancelled);
+        }
     }
     file.sync_all()?;
-    let actual: String = hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    if actual == sha256 {
+    if hexadecimal(&hasher.finalize()) == sha256 {
         Ok(())
     } else {
         Err(UpdateError::WrongChecksum)
     }
+}
+
+/// `sha256` is in lowercase hexadecimal.
+pub fn has_checksum(content: &[u8], sha256: &str) -> bool {
+    hexadecimal(&Sha256::digest(content)) == sha256
+}
+
+fn hexadecimal(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn agent() -> Agent {
@@ -229,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn damaged_downloads_are_deleted() {
+    fn damaged_and_cancelled_downloads_are_deleted() {
         let folder = std::env::temp_dir().join(format!("vibeimage-update-{}", std::process::id()));
         let update = |body: &str| Update {
             version: Version::new(1, 0, 0),
@@ -241,6 +280,20 @@ mod tests {
         let damaged = download(&update("hellO"), &folder);
         assert!(matches!(damaged, Err(UpdateError::WrongChecksum)));
         assert!(!path.exists());
+
+        let save = |max_bytes, goes_on| {
+            Download {
+                url: &serve("200 OK", "hello".into()),
+                sha256: HELLO_SHA256,
+                max_bytes,
+            }
+            .save(&path, |_| goes_on)
+        };
+        let cancelled = save(5, false);
+        assert!(save(4, true).is_err());
+        assert!(matches!(cancelled, Err(UpdateError::Cancelled)));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        save(5, true).unwrap();
         fs::remove_dir_all(&folder).unwrap();
     }
 

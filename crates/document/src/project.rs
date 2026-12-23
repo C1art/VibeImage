@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use codec::{EncodeOptions, Format, Metadata};
-use pixels::{PixelBuffer, Size};
+use pixels::{Coverage, PixelBuffer, Size};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -15,7 +15,8 @@ use crate::{
 pub const PROJECT_EXTENSION: &str = "vibe";
 
 const MAGIC: &[u8; 8] = b"VIBEIMG\0";
-/// 2: more kinds of retouches and blend modes, effects, and strokes limited to an area.
+/// 2: more kinds of retouches and blend modes, effects, strokes limited to an area, and masks
+/// with a shape.
 const CURRENT_VERSION: u32 = 2;
 const MAX_SIDE: u32 = 65_535;
 
@@ -53,6 +54,9 @@ struct StoredLayer {
     effects: Effects,
     #[serde(default)]
     mask: Option<Mask>,
+    /// Index into the images. Their brightness is how visible the layer is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mask_shape: Option<usize>,
 }
 
 const fn visible() -> bool {
@@ -74,8 +78,8 @@ enum StoredContent {
 }
 
 pub fn write_project(document: &Document) -> Result<Vec<u8>, DocumentError> {
-    let mut images: Vec<&Arc<PixelBuffer>> = Vec::new();
-    let layers = document
+    let mut images: Vec<Arc<PixelBuffer>> = Vec::new();
+    let mut layers: Vec<StoredLayer> = document
         .layers
         .iter()
         .map(|layer| StoredLayer {
@@ -89,7 +93,7 @@ pub fn write_project(document: &Document) -> Result<Vec<u8>, DocumentError> {
                     // Duplicated layers share their pixels, in the file too.
                     let known = images.iter().position(|image| Arc::ptr_eq(image, pixels));
                     StoredContent::Image(known.unwrap_or_else(|| {
-                        images.push(pixels);
+                        images.push(Arc::clone(pixels));
                         images.len() - 1
                     }))
                 }
@@ -104,8 +108,15 @@ pub fn write_project(document: &Document) -> Result<Vec<u8>, DocumentError> {
             filters: layer.filters,
             effects: layer.effects,
             mask: layer.mask.clone(),
+            mask_shape: None,
         })
         .collect();
+    for (stored, layer) in layers.iter_mut().zip(&document.layers) {
+        if let Some(shape) = layer.mask.as_ref().and_then(|mask| mask.shape.as_ref()) {
+            stored.mask_shape = Some(images.len());
+            images.push(Arc::new(picture_of(shape)?));
+        }
+    }
     let options = EncodeOptions::new(Format::Png);
     let encoded = images
         .iter()
@@ -182,18 +193,23 @@ fn restore_layer(
     id: LayerId,
     images: &[Arc<PixelBuffer>],
 ) -> Result<Layer, DocumentError> {
+    let image = |index: usize| {
+        images
+            .get(index)
+            .ok_or_else(|| damaged("an image is missing"))
+    };
     let content = match stored.content {
-        StoredContent::Image(index) => LayerContent::Image(Arc::clone(
-            images
-                .get(index)
-                .ok_or_else(|| damaged("an image is missing"))?,
-        )),
+        StoredContent::Image(index) => LayerContent::Image(Arc::clone(image(index)?)),
         StoredContent::Paint(size) => LayerContent::Paint(size),
         StoredContent::Text(text) => LayerContent::Text(text),
         StoredContent::Shape(shape) => LayerContent::Shape(shape),
     };
     if let Some(size) = content.size() {
         check_size(size)?;
+    }
+    let mut mask = stored.mask;
+    if let (Some(mask), Some(index)) = (&mut mask, stored.mask_shape) {
+        mask.shape = Some(Arc::new(shape_from(image(index)?)?));
     }
     Ok(Layer {
         id,
@@ -209,8 +225,22 @@ fn restore_layer(
         curves: stored.curves,
         filters: stored.filters,
         effects: stored.effects,
-        mask: stored.mask,
+        mask,
     })
+}
+
+fn picture_of(shape: &Coverage) -> Result<PixelBuffer, DocumentError> {
+    let pixels = shape
+        .values()
+        .iter()
+        .flat_map(|&value| [value, value, value, u8::MAX])
+        .collect();
+    PixelBuffer::from_rgba(shape.size(), pixels).map_err(damaged)
+}
+
+fn shape_from(picture: &PixelBuffer) -> Result<Coverage, DocumentError> {
+    let values = picture.pixels().iter().map(|pixel| pixel[0]).collect();
+    Coverage::new(picture.size(), values).map_err(damaged)
 }
 
 /// Sizes that aren't backed by actual pixels could otherwise claim any amount of memory.
