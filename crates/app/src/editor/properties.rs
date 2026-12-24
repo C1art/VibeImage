@@ -7,13 +7,14 @@ use document::{
 use egui::{DragValue, Ui};
 use egui_phosphor::regular as icon;
 use pixels::Rgba8;
+use style::section;
 
 use super::{
     Editor,
     background::has_background,
     color::color_button,
     geometry::bounds,
-    widgets::{Change, SliderRow, icon_button, row_label},
+    widgets::{Change, ROW_HEIGHT, SliderRow, icon_button, row_label},
 };
 use crate::language::{key, tr};
 
@@ -42,31 +43,29 @@ impl Editor {
         self.show_blending(ui, layer);
 
         // Nothing but its own header may decide whether a section is open.
-        section(ui, tr("Position and size"), true, |ui| {
+        section(ui, tr("Position and size"), true, false, |ui| {
             self.show_transform(ui, layer);
         });
         let is_drawn = !matches!(layer.content, LayerContent::Image(_));
-        let title = with_mark(tr("Adjustments"), !layer.adjustments.is_neutral());
-        section(ui, &title, !is_drawn, |ui| {
+        let is_adjusted = !layer.adjustments.is_neutral();
+        section(ui, tr("Adjustments"), !is_drawn, is_adjusted, |ui| {
             self.show_adjustments(ui, layer);
         });
         let has_tones = layer.levels != document::Levels::default()
             || layer.curves != document::Curves::default();
-        section(
-            ui,
-            &with_mark(tr("Levels and curves"), has_tones),
-            false,
-            |ui| {
-                self.show_tones(ui, layer);
-            },
-        );
-        let title = with_mark(tr("Filters"), !layer.filters.is_neutral());
-        section(ui, &title, false, |ui| self.show_filters(ui, layer));
+        section(ui, tr("Levels and curves"), false, has_tones, |ui| {
+            self.show_tones(ui, layer);
+        });
+        let is_filtered = !layer.filters.is_neutral();
+        section(ui, tr("Filters"), false, is_filtered, |ui| {
+            self.show_filters(ui, layer);
+        });
         let has_effects = layer.effects != Effects::default();
-        let title = with_mark(tr("Outline and shadow"), has_effects);
-        section(ui, &title, false, |ui| self.show_effects(ui, layer));
-        let title = with_mark(tr("Mask"), layer.mask.is_some());
-        section(ui, &title, layer.mask.is_some(), |ui| {
+        section(ui, tr("Outline and shadow"), false, has_effects, |ui| {
+            self.show_effects(ui, layer);
+        });
+        let has_mask = layer.mask.is_some();
+        section(ui, tr("Mask"), has_mask, has_mask, |ui| {
             self.show_mask(ui, layer);
         });
     }
@@ -106,7 +105,7 @@ impl Editor {
                     *value = 0.0;
                 }
                 let field = DragValue::new(value).max_decimals(1).suffix(suffix);
-                let field = ui.add_sized([72.0, 20.0], field).on_hover_text(hint);
+                let field = ui.add_sized([72.0, ROW_HEIGHT], field).on_hover_text(hint);
                 let field = Change::of(&field);
                 change = change.or(field);
                 field.changed
@@ -176,19 +175,19 @@ impl Editor {
             ui.spacing_mut().item_spacing.x = 2.0;
             let turn = std::f32::consts::FRAC_PI_2;
             let mut is_clicked = false;
-            if icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, tr("Rotate left"), false) {
+            if icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, tr("Rotate left")) {
                 transform.rotate(-turn);
                 is_clicked = true;
             }
-            if icon_button(ui, icon::ARROW_CLOCKWISE, tr("Rotate right"), false) {
+            if icon_button(ui, icon::ARROW_CLOCKWISE, tr("Rotate right")) {
                 transform.rotate(turn);
                 is_clicked = true;
             }
-            if icon_button(ui, icon::FLIP_HORIZONTAL, tr("Flip horizontally"), false) {
+            if icon_button(ui, icon::FLIP_HORIZONTAL, tr("Flip horizontally")) {
                 transform.flip(FlipAxis::Horizontal);
                 is_clicked = true;
             }
-            if icon_button(ui, icon::FLIP_VERTICAL, tr("Flip vertically"), false) {
+            if icon_button(ui, icon::FLIP_VERTICAL, tr("Flip vertically")) {
                 transform.flip(FlipAxis::Vertical);
                 is_clicked = true;
             }
@@ -266,8 +265,8 @@ impl Editor {
         self.apply(sharpen, id, "sharpen", |layer| {
             layer.filters.sharpen = filters.sharpen;
         });
-        ui.checkbox(&mut filters.grayscale, tr("Black and white"));
-        ui.checkbox(&mut filters.invert, tr("Invert colors"))
+        style::toggle(ui, &mut filters.grayscale, tr("Black and white"));
+        style::toggle(ui, &mut filters.invert, tr("Invert colors"))
             .on_hover_text(tr("Like a photo negative"));
         if (filters.grayscale, filters.invert) != (layer.filters.grayscale, layer.filters.invert) {
             self.edit_layer(id, |l| {
@@ -293,7 +292,7 @@ impl Editor {
 
         let mut has_outline = effects.outline.is_some();
         let hint = tr("A line around everything visible on the layer");
-        let toggle = ui.checkbox(&mut has_outline, tr("Outline"));
+        let toggle = style::toggle(ui, &mut has_outline, tr("Outline"));
         if toggle.on_hover_text(hint).changed() {
             effects.outline = has_outline.then_some(Outline {
                 width: unit,
@@ -311,7 +310,7 @@ impl Editor {
 
         let mut has_shadow = effects.shadow.is_some();
         let hint = tr("Makes the layer look as if it floats above the others");
-        let toggle = ui.checkbox(&mut has_shadow, tr("Shadow"));
+        let toggle = style::toggle(ui, &mut has_shadow, tr("Shadow"));
         if toggle.on_hover_text(hint).changed() {
             effects.shadow = has_shadow.then_some(Shadow {
                 offset: Point::new(unit, unit),
@@ -363,9 +362,10 @@ impl Editor {
             return;
         };
         let mut enabled = mask.enabled;
-        ui.checkbox(&mut enabled, tr("Use the mask"))
+        style::toggle(ui, &mut enabled, tr("Use the mask"))
             .on_hover_text(tr("Turn off to compare"));
-        ui.checkbox(
+        style::toggle(
+            ui,
             &mut self.paints_mask,
             tr("Brush and eraser change the mask"),
         )
@@ -421,25 +421,6 @@ impl Editor {
     }
 }
 
-/// Dots mark sections that change the layer, even while they are closed.
-fn with_mark(title: &str, is_used: bool) -> String {
-    let mark = if is_used { "  •" } else { "" };
-    format!("{title}{mark}")
-}
-
-fn section(ui: &mut Ui, title: &str, is_open: bool, content: impl FnOnce(&mut Ui)) {
-    // The body would otherwise be a little wider than everything above it.
-    let width = ui.available_width();
-    let name = title.trim_end_matches("  •");
-    egui::CollapsingHeader::new(title)
-        .id_salt(name)
-        .default_open(is_open)
-        .show_unindented(ui, |ui| {
-            ui.set_max_width(width);
-            content(ui);
-        });
-}
-
 pub fn reset_button(ui: &mut Ui, enabled: bool) -> bool {
     let button = egui::Button::new(tr("Reset"));
     ui.add_enabled(enabled, button)
@@ -479,6 +460,7 @@ fn shadow_direction(ui: &mut Ui, offset: &mut Point, unit: f32) -> Change {
         decimals: 0,
         suffix: "°",
         logarithmic: None,
+        neutral: 0.0,
     };
     let change = change.or(row.show(ui, &mut degrees));
     if change.changed {

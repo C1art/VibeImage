@@ -11,6 +11,7 @@ mod language;
 mod loader;
 mod platform;
 mod player;
+mod single_instance;
 mod thumbnails;
 mod ui;
 mod view;
@@ -28,6 +29,10 @@ fn main() -> ExitCode {
         .filter(|path| !path.is_empty())
         // Neighbors, recent files and Explorer all need the full path.
         .map(|path| std::path::absolute(&path).unwrap_or_else(|_| path.into()));
+    let is_benchmark = env::var_os(app::BENCHMARK_VARIABLE).is_some();
+    if !is_benchmark && single_instance::hand_over(path.as_deref()) {
+        return ExitCode::SUCCESS;
+    }
     match run(started, path) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

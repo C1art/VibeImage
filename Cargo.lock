@@ -111,6 +111,7 @@ dependencies = [
  "render",
  "rfd",
  "serde_json",
+ "style",
  "trash",
  "update",
  "wgpu",
@@ -1656,6 +1657,7 @@ version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",
+ "style",
 ]
 
 [[package]]

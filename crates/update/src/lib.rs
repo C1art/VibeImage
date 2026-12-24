@@ -21,6 +21,10 @@ const MAX_INSTALLER_BYTES: u64 = 300 * 1024 * 1024;
 pub struct Update {
     pub version: Version,
     pub installer_url: String,
+    /// What is new, as written on GitHub.
+    pub notes: String,
+    /// Of the installer, in bytes.
+    pub size: u64,
     /// As published by GitHub, in hexadecimal.
     sha256: String,
 }
@@ -65,6 +69,8 @@ impl From<io::Error> for UpdateError {
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
     assets: Vec<Asset>,
 }
 
@@ -72,6 +78,8 @@ struct Release {
 struct Asset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    size: u64,
     digest: Option<String>,
 }
 
@@ -102,20 +110,29 @@ fn find_update(release: Release, current: &Version) -> Result<Option<Update>, Up
     // Without an installer or its checksum there is nothing that can safely be offered.
     let installer = release.assets.into_iter().find_map(|asset| {
         let sha256 = asset.digest?.strip_prefix("sha256:")?.to_ascii_lowercase();
-        asset
-            .name
-            .ends_with(INSTALLER_SUFFIX)
-            .then_some((asset.browser_download_url, sha256))
+        asset.name.ends_with(INSTALLER_SUFFIX).then_some((
+            asset.browser_download_url,
+            asset.size,
+            sha256,
+        ))
     });
-    Ok(installer.map(|(installer_url, sha256)| Update {
+    Ok(installer.map(|(installer_url, size, sha256)| Update {
         version,
         installer_url,
+        size,
+        notes: release.body.unwrap_or_default().trim().to_owned(),
         sha256,
     }))
 }
 
 /// Downloads the installer into `folder` and checks that it is the published file.
-pub fn download(update: &Update, folder: &Path) -> Result<PathBuf, UpdateError> {
+///
+/// `progress` gets the number of bytes so far, and returns whether to go on.
+pub fn download(
+    update: &Update,
+    folder: &Path,
+    progress: impl FnMut(u64) -> bool,
+) -> Result<PathBuf, UpdateError> {
     let path = folder.join(format!("VibeImage-{}{INSTALLER_SUFFIX}", update.version));
     // Nobody should run an outdated or damaged installer by accident.
     let _ = fs::remove_file(&path);
@@ -124,7 +141,7 @@ pub fn download(update: &Update, folder: &Path) -> Result<PathBuf, UpdateError> 
         sha256: &update.sha256,
         max_bytes: MAX_INSTALLER_BYTES,
     };
-    download.save(&path, |_| true)?;
+    download.save(&path, progress)?;
     Ok(path)
 }
 
@@ -242,7 +259,7 @@ mod tests {
 
     fn release(version: &str) -> String {
         format!(
-            r#"{{"tag_name": "v{version}", "assets": [
+            r#"{{"tag_name": "v{version}", "body": "\n", "assets": [
                 {{"name": "notes.txt", "browser_download_url": "x", "digest": "sha256:00"}},
                 {{"name": "VibeImage-{version}-setup.exe", "browser_download_url": "http://y",
                   "digest": "sha256:{HELLO_SHA256}"}}]}}"#
@@ -273,11 +290,13 @@ mod tests {
         let update = |body: &str| Update {
             version: Version::new(1, 0, 0),
             installer_url: serve("200 OK", body.into()),
+            notes: String::new(),
+            size: 5,
             sha256: HELLO_SHA256.into(),
         };
-        let path = download(&update("hello"), &folder).unwrap();
+        let path = download(&update("hello"), &folder, |_| true).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"hello");
-        let damaged = download(&update("hellO"), &folder);
+        let damaged = download(&update("hellO"), &folder, |_| true);
         assert!(matches!(damaged, Err(UpdateError::WrongChecksum)));
         assert!(!path.exists());
 

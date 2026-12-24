@@ -1,0 +1,8 @@
+fill white
+stroke white
+stroke-width 30
+stroke-linejoin round
+polygon 118,366 216,214 314,366
+polygon 232,366 316,250 394,366
+stroke none
+circle 336,160 336,122

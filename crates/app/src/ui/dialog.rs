@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 
 use codec::{Format, Reorientation};
-use egui::{Context, Key, RichText, Ui};
-use library::{LanguageChoice, Settings, ThemeChoice, WheelAction};
+use egui::{Context, RichText, Ui};
 use pixels::Size;
+use style::{dialog_title, section_title};
 
+use super::parts::{Answer, answer_buttons, hint, show_modal, single_button};
 use crate::language::{key, tr};
 use crate::tf;
 use crate::{command::Command, convert::ConvertSettings};
@@ -21,10 +22,6 @@ pub enum Dialog {
         change: Reorientation,
         losses: Vec<&'static str>,
     },
-    Settings(Settings),
-    Update {
-        version: String,
-    },
     Convert {
         files: Vec<PathBuf>,
         settings: ConvertSettings,
@@ -40,12 +37,10 @@ pub enum Dialog {
 }
 
 pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Command>) {
-    let response = egui::Modal::new(egui::Id::unique("dialog")).show(context, |ui| {
-        ui.set_width(360.0);
-        ui.spacing_mut().item_spacing.y = 10.0;
+    let answer = show_modal(context, "dialog", 380.0, |ui, answer| {
         match dialog {
             Dialog::Rename { path, name } => {
-                ui.heading(tr("Rename"));
+                dialog_title(ui, tr("Rename"));
                 let stem_length = PathBuf::from(&*name)
                     .file_stem()
                     .map_or(0, |stem| stem.to_string_lossy().chars().count());
@@ -63,41 +58,50 @@ pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Co
                     output.state.cursor.set_char_range(Some(range));
                     output.state.store(ui.ctx(), output.response.id);
                 }
-                buttons(ui, tr("Rename"), commands);
+                answer_buttons(ui, tr("Rename"), None, answer);
             }
             Dialog::LossyRotation { losses, .. } => {
-                ui.heading(tr("Save the rotation?"));
+                dialog_title(ui, tr("Save the rotation?"));
                 ui.label(tr("Saving rewrites this file, and it would lose:"));
                 for loss in losses {
                     ui.label(RichText::new(format!("• {}", tr(loss))));
                 }
-                buttons(ui, tr("Save anyway"), commands);
+                answer_buttons(ui, tr("Save anyway"), None, answer);
             }
             Dialog::NewCanvas { size, transparent } => {
-                ui.heading(tr("New canvas"));
+                dialog_title(ui, tr("New canvas"));
                 ui.horizontal(|ui| {
-                    for (label, side) in [(tr("Width"), &mut size.width), (tr("Height"), &mut size.height)]
-                    {
+                    for (label, side) in [
+                        (tr("Width"), &mut size.width),
+                        (tr("Height"), &mut size.height),
+                    ] {
                         ui.label(label);
                         ui.add(egui::DragValue::new(side).range(1..=16_384).suffix(" px"));
                     }
                 });
-                ui.checkbox(transparent, tr("Transparent background"));
-                buttons(ui, tr("Create"), commands);
+                style::toggle(ui, transparent, tr("Transparent background"));
+                answer_buttons(ui, tr("Create"), None, answer);
             }
             Dialog::Convert { files, settings } => {
-                ui.heading(match files.len() {
+                let title = match files.len() {
                     1 => tr("Convert or resize this image").into(),
                     count => tf!("Convert or resize {count} images", count = count),
-                });
+                };
+                dialog_title(ui, &title);
                 show_convert(ui, settings);
-                ui.weak(
-                    tr("The new files go into the folder Converted next to the originals, which stay as they are."),
+                hint(
+                    ui,
+                    tr(
+                        "The new files go into the folder Converted next to the originals, which stay as they are.",
+                    ),
                 );
-                buttons(ui, tr("Convert"), commands);
+                answer_buttons(ui, tr("Convert"), None, answer);
             }
             Dialog::ConvertFailures { saved, failed } => {
-                ui.heading(tf!("{count} images couldn't be converted", count = failed.len()));
+                dialog_title(
+                    ui,
+                    &tf!("{count} images couldn't be converted", count = failed.len()),
+                );
                 egui::ScrollArea::vertical()
                     .max_height(220.0)
                     .show(ui, |ui| {
@@ -105,31 +109,15 @@ pub(super) fn show(context: &Context, dialog: &mut Dialog, commands: &mut Vec<Co
                             ui.label(message);
                         }
                     });
-                ui.weak(tf!("{saved} others were saved.", saved = saved));
-                ui.vertical_centered(|ui| {
-                    let close = egui::Button::new(tr("Close")).min_size([96.0, 30.0].into());
-                    if ui.add(close).clicked() {
-                        commands.push(Command::CancelDialog);
-                    }
-                });
-            }
-            Dialog::Update { version } => {
-                ui.heading(tf!("Update to VibeImage {version}?", version = version));
-                ui.label(
-                    tr("The new version is downloaded from GitHub. VibeImage then closes while it is installed."),
-                );
-                buttons(ui, tr("Update"), commands);
-            }
-            Dialog::Settings(settings) => {
-                ui.heading(tr("Settings"));
-                show_settings(ui, settings);
-                buttons(ui, tr("Save"), commands);
+                hint(ui, tf!("{saved} others were saved.", saved = saved));
+                single_button(ui, tr("Close"), answer);
             }
         }
     });
-    if response.should_close() {
-        commands.push(Command::CancelDialog);
-    }
+    commands.extend(answer.map(|answer| match answer {
+        Answer::Confirm => Command::ConfirmDialog,
+        Answer::Alternative | Answer::Cancel => Command::CancelDialog,
+    }));
 }
 
 fn show_convert(ui: &mut Ui, settings: &mut ConvertSettings) {
@@ -140,105 +128,32 @@ fn show_convert(ui: &mut Ui, settings: &mut ConvertSettings) {
         (Some(Format::Tiff), "TIFF"),
         (None, key("Same as the original")),
     ];
-    egui::Grid::new("convert")
-        .num_columns(2)
-        .spacing([24.0, 12.0])
-        .show(ui, |ui| {
-            ui.label(tr("Format"));
-            let current = FORMATS
-                .iter()
-                .find(|(format, _)| *format == settings.format);
-            egui::ComboBox::from_id_salt("format")
-                .selected_text(current.map_or("", |(_, name)| tr(name)))
-                .show_ui(ui, |ui| {
-                    for (format, name) in FORMATS {
-                        ui.selectable_value(&mut settings.format, format, tr(name));
-                    }
-                });
-            ui.end_row();
-            if matches!(settings.format, Some(Format::Jpeg) | None) {
-                ui.label(tr("JPEG quality"));
-                ui.add(egui::Slider::new(&mut settings.quality, 1..=100));
-                ui.end_row();
-            }
-            ui.label(tr("Resize"));
-            ui.horizontal(|ui| {
-                let mut resizes = settings.max_side.is_some();
-                if ui.checkbox(&mut resizes, tr("Longest side")).changed() {
-                    settings.max_side = resizes.then_some(1920);
-                }
-                if let Some(side) = &mut settings.max_side {
-                    ui.add(egui::DragValue::new(side).range(16..=16_384).suffix(" px"));
-                }
-            });
-            ui.end_row();
-        });
-}
-
-fn show_settings(ui: &mut Ui, settings: &mut Settings) {
-    egui::Grid::new("settings")
-        .num_columns(2)
-        .spacing([24.0, 12.0])
-        .show(ui, |ui| {
-            ui.label(tr("Theme"));
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut settings.theme, ThemeChoice::System, "Windows");
-                ui.selectable_value(&mut settings.theme, ThemeChoice::Light, tr("Light"));
-                ui.selectable_value(&mut settings.theme, ThemeChoice::Dark, tr("Dark"));
-            });
-            ui.end_row();
-            ui.label(tr("Language"));
-            egui::ComboBox::from_id_salt("language")
-                .selected_text(language_name(settings.language))
-                .show_ui(ui, |ui| {
-                    for language in LanguageChoice::ALL {
-                        let name = language_name(language);
-                        ui.selectable_value(&mut settings.language, language, name);
-                    }
-                });
-            ui.end_row();
-            ui.label(tr("Mouse wheel"))
-                .on_hover_text(tr("Hold Ctrl for the other one"));
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut settings.wheel, WheelAction::Zoom, tr("Zoom"));
-                ui.selectable_value(&mut settings.wheel, WheelAction::Browse, tr("Next image"));
-            });
-            ui.end_row();
-            ui.label(tr("Filmstrip"));
-            ui.checkbox(&mut settings.filmstrip, tr("Show it below the image"));
-            ui.end_row();
-            ui.label(tr("Updates"));
-            ui.checkbox(
-                &mut settings.check_for_updates,
-                tr("Look for them when the app starts"),
-            );
-            ui.end_row();
-        });
-    ui.weak(concat!("VibeImage ", env!("CARGO_PKG_VERSION")));
-}
-
-fn language_name(language: LanguageChoice) -> &'static str {
-    match language {
-        LanguageChoice::System => "Windows",
-        LanguageChoice::English => "English",
-        LanguageChoice::German => "Deutsch",
-        LanguageChoice::Spanish => "Español",
-        LanguageChoice::French => "Français",
+    section_title(ui, tr("Format"));
+    let names = FORMATS.map(|(_, name)| tr(name));
+    let picked = FORMATS
+        .iter()
+        .position(|(format, _)| *format == settings.format);
+    if let Some(index) = style::chips(ui, &names, picked) {
+        settings.format = FORMATS[index].0;
     }
-}
-
-fn buttons(ui: &mut Ui, confirm: &str, commands: &mut Vec<Command>) {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let size = [96.0, 30.0].into();
-        let confirm = egui::Button::new(confirm).min_size(size).selected(true);
-        let is_confirmed =
-            ui.add(confirm).clicked() || ui.input(|input| input.key_pressed(Key::Enter));
-        let cancel = egui::Button::new(tr("Cancel")).min_size(size);
-        // Enter also presses a button that was reached with Tab.
-        if ui.add(cancel).clicked() {
-            commands.push(Command::CancelDialog);
-        } else if is_confirmed {
-            commands.push(Command::ConfirmDialog);
+    if matches!(settings.format, Some(Format::Jpeg) | None) {
+        section_title(ui, tr("JPEG quality"));
+        ui.horizontal(|ui| {
+            let mut share = f32::from(settings.quality) / 100.0;
+            if style::slider(ui, &mut share, 0.0, 260.0).changed() {
+                settings.quality = (share * 100.0).round().max(1.0) as u8;
+            }
+            ui.add(egui::DragValue::new(&mut settings.quality).range(1..=100));
+        });
+    }
+    section_title(ui, tr("Resize"));
+    ui.horizontal(|ui| {
+        let mut resizes = settings.max_side.is_some();
+        if style::toggle(ui, &mut resizes, tr("Longest side")).changed() {
+            settings.max_side = resizes.then_some(1920);
+        }
+        if let Some(side) = &mut settings.max_side {
+            ui.add(egui::DragValue::new(side).range(16..=16_384).suffix(" px"));
         }
     });
 }

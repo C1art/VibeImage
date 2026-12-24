@@ -11,7 +11,6 @@ use super::{
     tool::Tool,
 };
 
-const ACCENT: Color32 = Color32::from_rgb(64, 156, 255);
 const GUIDE: Color32 = Color32::from_rgb(255, 80, 200);
 
 impl Editor {
@@ -170,7 +169,10 @@ impl Editor {
         else {
             return;
         };
-        painter.add(egui::Shape::closed_line(corners.to_vec(), (1.5, ACCENT)));
+        painter.add(egui::Shape::closed_line(
+            corners.to_vec(),
+            (1.5, style::accent()),
+        ));
         let position = |handle| {
             let distance = ROTATE_DISTANCE * self.canvas_per_point();
             self.to_screen(handle_position(layer.transform, size, handle, distance))
@@ -182,11 +184,11 @@ impl Editor {
         };
         let edge = position(Handle::Scale { x: 0.0, y: above });
         let rotate = position(Handle::Rotate);
-        painter.line_segment([edge, rotate], (1.5, ACCENT));
+        painter.line_segment([edge, rotate], (1.5, style::accent()));
         for handle in self.visible_handles(layer.transform, size) {
             match handle {
                 Handle::Rotate => {
-                    painter.circle(rotate, 5.0, Color32::WHITE, (1.5, ACCENT));
+                    painter.circle(rotate, 5.0, Color32::WHITE, (1.5, style::accent()));
                 }
                 Handle::Scale { .. } => paint_handle(painter, position(handle)),
             }
@@ -205,7 +207,7 @@ impl Editor {
             && layer.transform.rotation == 0.0;
         if !is_everywhere {
             let line = [&corners[..], &corners[..1]].concat();
-            let color = ACCENT.gamma_multiply(0.7);
+            let color = style::accent().gamma_multiply(0.7);
             painter.extend(egui::Shape::dashed_line(&line, (1.0, color), 6.0, 6.0));
         }
     }
@@ -313,7 +315,7 @@ fn paint_handle(painter: &egui::Painter, position: Pos2) {
         Rect::from_center_size(position, Vec2::splat(8.0)),
         1.5,
         Color32::WHITE,
-        (1.5, ACCENT),
+        (1.5, style::accent()),
         egui::StrokeKind::Middle,
     );
 }

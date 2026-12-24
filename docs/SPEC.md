@@ -29,7 +29,10 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Rename
 - [x] Delete to the Recycle Bin, show in Explorer (not tried on Windows)
 - [x] Recent files
-- [x] Settings: theme, language, mouse wheel, filmstrip, update check
+- [x] Start screen with recent files, open, new canvas and shortcuts
+- [x] Controls beside the image, or over it and fading while the mouse rests
+- [x] Overview of all shortcuts
+- [x] Settings: color, language, one or many windows, mouse wheel, fading controls, filmstrip, update check
 
 ## Editor
 
@@ -57,10 +60,13 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 
 ## App and release
 
+- [x] Dark look shared with VibePlayer, in seven colors that the app icon follows (icon changes not tried on Windows)
+- [x] Every file in its own window, or all in the same one (not tried on Windows)
+- [x] Window size and position are remembered (not tried on Windows)
 - [x] English, German, Spanish and French, following Windows or chosen in the settings (translations not reviewed by native speakers)
 - [x] Startup benchmark (no Windows results yet)
 - [x] Windows CI: format, lint and tests on every code push to `dev`
 - [x] App icon and version info
 - [x] Installer for the current user, with "Open with" entries and project file association (Windows CI installs, starts and uninstalls it; nobody has used it by hand yet)
 - [x] Merging a new version into `main` builds and publishes a GitHub release
-- [~] Update check at every start that offers the new installer (`dev`, installing an update has not been tried)
+- [~] Update check at every start or on request: offers the new installer, shows what is new, and can skip a version (`feat/suite-look`, installing an update has not been tried)

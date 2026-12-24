@@ -1,11 +1,14 @@
 //! Small controls that the editor's bars and panels are made of.
 
-use egui::{Response, RichText, Ui, Vec2};
+use egui::{Response, Ui, Vec2};
 
 use crate::language::tr;
 
 const LABEL_WIDTH: f32 = 86.0;
-const VALUE_WIDTH: f32 = 52.0;
+const VALUE_WIDTH: f32 = 54.0;
+pub const ROW_HEIGHT: f32 = 26.0;
+const BUTTON: f32 = 32.0;
+
 /// What happened to a control in this frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Change {
@@ -18,7 +21,7 @@ impl Change {
     pub fn of(response: &Response) -> Self {
         Self {
             changed: response.changed(),
-            done: response.drag_stopped() || response.lost_focus(),
+            done: response.drag_stopped() || response.clicked() || response.lost_focus(),
         }
     }
 
@@ -50,8 +53,10 @@ pub struct SliderRow<'a> {
     pub factor: f32,
     pub decimals: usize,
     pub suffix: &'a str,
-    /// Finer steps for small values. The number is the smallest one above zero.
+    /// Finer steps for small values. The smaller the number, the finer they are.
     pub logarithmic: Option<f32>,
+    /// Where nothing changes, for values that go both ways.
+    pub neutral: f32,
 }
 
 impl<'a> SliderRow<'a> {
@@ -66,6 +71,7 @@ impl<'a> SliderRow<'a> {
             decimals: 0,
             suffix: "%",
             logarithmic: None,
+            neutral: 0.0,
         }
     }
 
@@ -80,6 +86,7 @@ impl<'a> SliderRow<'a> {
             decimals: 1,
             suffix: "",
             logarithmic: Some(0.5),
+            neutral: 0.0,
         }
     }
 
@@ -88,30 +95,49 @@ impl<'a> SliderRow<'a> {
             ui.spacing_mut().item_spacing.x = 6.0;
             let width = ui.available_width();
             row_label(ui, self.label);
-            ui.spacing_mut().slider_width = width - LABEL_WIDTH - VALUE_WIDTH - 12.0;
-            self.controls(ui, value)
+            self.controls(ui, value, width - LABEL_WIDTH - VALUE_WIDTH - 12.0)
         })
         .inner
     }
 
     /// As compact as possible, for the bar above the canvas.
     pub fn show_in_bar(self, ui: &mut Ui, value: &mut f32) -> Change {
-        ui.spacing_mut().slider_width = 90.0;
         ui.add_space(4.0);
         ui.label(self.label).on_hover_text(self.hint);
-        self.controls(ui, value)
+        self.controls(ui, value, 100.0)
     }
 
-    fn controls(self, ui: &mut Ui, value: &mut f32) -> Change {
+    /// The place on the slider, from 0 to 1.
+    fn fraction(self, value: f32) -> f32 {
+        let (min, max) = (self.min, self.max);
+        let value = value.clamp(min, max);
+        match self.logarithmic {
+            Some(_) if min > 0.0 => (value / min).ln() / (max / min).ln(),
+            Some(step) => ((value - min) / step).ln_1p() / ((max - min) / step).ln_1p(),
+            None => (value - min) / (max - min),
+        }
+    }
+
+    /// The opposite, rounded to what is shown.
+    fn value_at(self, fraction: f32) -> f32 {
+        let (min, max) = (self.min, self.max);
+        let value = match self.logarithmic {
+            Some(_) if min > 0.0 => min * (max / min).powf(fraction),
+            Some(step) => min + step * (fraction * ((max - min) / step).ln_1p()).exp_m1(),
+            None => min + (max - min) * fraction,
+        };
+        let steps = self.factor * 10_f32.powi(self.decimals as i32);
+        ((value * steps).round() / steps).clamp(min, max)
+    }
+
+    fn controls(self, ui: &mut Ui, value: &mut f32, width: f32) -> Change {
         let (min, max) = (self.min * self.factor, self.max * self.factor);
         let mut shown = *value * self.factor;
-        let mut slider = egui::Slider::new(&mut shown, min..=max)
-            .show_value(false)
-            .clamping(egui::SliderClamping::Edits);
-        if let Some(smallest) = self.logarithmic {
-            slider = slider
-                .logarithmic(true)
-                .smallest_positive(f64::from(smallest * self.factor));
+        let mut fraction = self.fraction(*value);
+        let neutral = self.fraction(self.neutral);
+        let slider = style::slider(ui, &mut fraction, neutral, width);
+        if slider.changed() {
+            shown = self.value_at(fraction) * self.factor;
         }
         let reset = tr("Double-click to reset");
         let hint = if self.hint.is_empty() {
@@ -119,7 +145,7 @@ impl<'a> SliderRow<'a> {
         } else {
             format!("{}\n{reset}", self.hint)
         };
-        let slider = ui.add(slider).on_hover_text(hint);
+        let slider = slider.on_hover_text(hint);
         let is_double_click = ui.input(|input| {
             input
                 .pointer
@@ -133,7 +159,7 @@ impl<'a> SliderRow<'a> {
             .fixed_decimals(self.decimals)
             .suffix(self.suffix);
         let number = ui
-            .add_sized([VALUE_WIDTH, 20.0], number)
+            .add_sized([VALUE_WIDTH, ROW_HEIGHT], number)
             .on_hover_text(tr("Click to type a number"));
         let mut change = Change::of(&slider).or(Change::of(&number));
         if slider.contains_pointer() && is_double_click {
@@ -149,7 +175,7 @@ impl<'a> SliderRow<'a> {
 
 /// The name of a setting, always equally wide.
 pub fn row_label(ui: &mut Ui, text: &str) {
-    let size = Vec2::new(LABEL_WIDTH, 20.0);
+    let size = Vec2::new(LABEL_WIDTH, ROW_HEIGHT);
     ui.allocate_ui_with_layout(
         size,
         egui::Layout::left_to_right(egui::Align::Center),
@@ -160,40 +186,48 @@ pub fn row_label(ui: &mut Ui, text: &str) {
     );
 }
 
-pub fn icon_button(ui: &mut Ui, icon: &str, hint: &str, selected: bool) -> bool {
-    let label = RichText::new(icon).size(18.0);
-    let button = egui::Button::selectable(selected, label).min_size([32.0, 30.0].into());
-    ui.add(button)
-        .on_hover_text(hint)
-        .on_disabled_hover_text(hint)
-        .clicked()
+pub fn icon_button(ui: &mut Ui, icon: &str, hint: &str) -> bool {
+    style::icon_button(ui, icon, BUTTON, hint).clicked()
 }
 
 pub fn enabled_icon_button(ui: &mut Ui, enabled: bool, icon: &str, hint: &str) -> bool {
-    ui.add_enabled_ui(enabled, |ui| icon_button(ui, icon, hint, false))
-        .inner
+    style::icon_button_enabled(ui, icon, BUTTON, hint, enabled).clicked()
 }
 
-/// An entry of a menu with its shortcut. Closes the menu when it is chosen.
-pub fn menu_entry(ui: &mut Ui, enabled: bool, icon: &str, text: &str, shortcut: &str) -> bool {
-    let button =
-        egui::Button::new(format!("{icon}  {text}")).shortcut_text(shortcut_text(shortcut));
-    let is_chosen = ui.add_enabled(enabled, button).clicked();
-    if is_chosen {
-        ui.close();
-    }
-    is_chosen
-}
-
-/// Shortcuts with the names that keys have on keyboards of the current language.
-pub fn shortcut_text(english: &str) -> String {
-    english
-        .replace("Ctrl", tr("Ctrl"))
-        .replace("Shift", tr("Shift"))
-        .replace("Del", tr("Del"))
+/// One of several choices.
+pub fn icon_choice(ui: &mut Ui, icon: &str, hint: &str, is_chosen: bool) -> bool {
+    style::icon_toggle(ui, icon, BUTTON, is_chosen, hint).clicked()
 }
 
 /// "Width × height" the way it is shown everywhere.
 pub fn size_text(width: impl std::fmt::Display, height: impl std::fmt::Display) -> String {
     format!("{width} × {height} px")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sliders_reach_every_value_they_show() {
+        let gamma = SliderRow {
+            min: 0.1,
+            max: 10.0,
+            decimals: 2,
+            logarithmic: Some(0.1),
+            ..SliderRow::percent("", "", 0.0, 0.0)
+        };
+        for row in [
+            SliderRow::percent("", "", -1.0, 0.0),
+            SliderRow::length("", "", 100.0, 0.0),
+            gamma,
+        ] {
+            assert_eq!(row.value_at(0.0), row.min);
+            assert_eq!(row.value_at(1.0), row.max);
+            for value in [0.3, 0.7, 1.0] {
+                let found = row.value_at(row.fraction(value));
+                assert!((found - value).abs() < 1e-3, "{found} instead of {value}");
+            }
+        }
+    }
 }

@@ -1,13 +1,5 @@
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ThemeChoice {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
+use style::ColorTheme;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,23 +74,81 @@ impl Default for EditorSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub theme: ThemeChoice,
+    /// Older versions had a `theme` with other values.
+    pub accent: ColorTheme,
     pub language: LanguageChoice,
     pub wheel: WheelAction,
     pub check_for_updates: bool,
+    /// An update that shouldn't be offered again.
+    pub skipped_version: Option<String>,
     pub filmstrip: bool,
+    /// Whether the controls lie on the image and disappear while the mouse rests.
+    pub fading_controls: bool,
+    /// Whether files open in the window that is already there.
+    pub single_window: bool,
     pub editor: EditorSettings,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: ThemeChoice::default(),
+            accent: ColorTheme::Purple,
             language: LanguageChoice::default(),
             wheel: WheelAction::default(),
             check_for_updates: true,
+            skipped_version: None,
             filmstrip: false,
+            fading_controls: false,
+            single_window: false,
             editor: EditorSettings::default(),
         }
+    }
+}
+
+impl Settings {
+    /// Takes over what is different between two versions, and leaves everything else as it is.
+    /// Other windows may have changed other settings in the meantime.
+    pub fn adopt_changes(&mut self, before: &Self, after: &Self) {
+        macro_rules! adopt {
+            ($($field:ident),+) => {{
+                // Doesn't compile if a field is missing.
+                let Self { $($field: _),+ } = before;
+                $(if before.$field != after.$field {
+                    self.$field = after.$field.clone();
+                })+
+            }};
+        }
+        adopt!(
+            accent,
+            language,
+            wheel,
+            check_for_updates,
+            skipped_version,
+            filmstrip,
+            fading_controls,
+            single_window,
+            editor
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changes_of_other_windows_are_kept() {
+        let before = Settings::default();
+        let after = Settings {
+            filmstrip: true,
+            ..before.clone()
+        };
+        let mut stored = Settings {
+            accent: ColorTheme::Mint,
+            ..before.clone()
+        };
+        stored.adopt_changes(&before, &after);
+        assert!(stored.filmstrip);
+        assert_eq!(stored.accent, ColorTheme::Mint);
     }
 }
