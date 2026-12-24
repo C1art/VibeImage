@@ -14,6 +14,7 @@ use super::{
     tool::Tool,
 };
 use crate::language::tr;
+use crate::tf;
 
 /// Where a layer goes along one axis of the canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,8 +190,9 @@ impl Editor {
     }
 
     pub(super) fn duplicate(&mut self) {
-        if let Some(id) = self.selected {
-            let copy = self.edit(|document| document.duplicate_layer(id));
+        if let Some(layer) = self.selected_layer() {
+            let (id, name) = (layer.id(), tf!("{name} copy", name = layer.name));
+            let copy = self.edit(|document| document.duplicate_layer(id, &name));
             self.select_layer(copy.or(Some(id)));
         }
     }

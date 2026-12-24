@@ -103,11 +103,11 @@ impl Document {
     }
 
     /// Puts a copy right above the original.
-    pub fn duplicate_layer(&mut self, id: LayerId) -> Option<LayerId> {
+    pub fn duplicate_layer(&mut self, id: LayerId, name: &str) -> Option<LayerId> {
         let index = self.index_of(id)?;
         let mut copy = self.layers[index].clone();
         copy.id = self.take_id();
-        copy.name.push_str(" copy");
+        name.clone_into(&mut copy.name);
         let copy_id = copy.id;
         self.layers.insert(index + 1, copy);
         Some(copy_id)

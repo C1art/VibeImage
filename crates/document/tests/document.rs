@@ -26,7 +26,7 @@ fn stroke(mode: StrokeMode) -> Arc<Stroke> {
 fn document_of_version_1() -> Document {
     let mut document = Document::from_image("Photo", image(Size::new(40, 30)));
     let photo = document.layers()[0].id();
-    document.duplicate_layer(photo).unwrap();
+    document.duplicate_layer(photo, "Photo copy").unwrap();
     document.add_layer("Paint", LayerContent::Paint(Size::new(40, 30)));
     document.add_layer(
         "Text",

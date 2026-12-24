@@ -514,5 +514,6 @@
   "{count} saved in {folder}": "{count} in {folder} gespeichert",
   "{done} of {size} MB": "{done} von {size} MB",
   "{name} already exists": "{name} gibt es schon",
+  "{name} copy": "{name} Kopie",
   "{saved} others were saved.": "{saved} andere wurden gespeichert."
 }
