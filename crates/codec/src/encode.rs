@@ -7,7 +7,8 @@ use image::{
         tiff::TiffEncoder, webp::WebPEncoder,
     },
 };
-use pixels::{PixelBuffer, Rgba8};
+use pixels::{PixelBuffer, Rgba8, Size};
+use rayon::prelude::*;
 
 use crate::{CodecError, Format, Metadata};
 
@@ -91,15 +92,24 @@ fn write(
     metadata: &Metadata,
 ) -> Result<(), CodecError> {
     attach(&mut encoder, metadata);
-    let size = image.size();
-    encoder
-        .write_image(
-            image.as_bytes(),
-            size.width,
-            size.height,
-            ExtendedColorType::Rgba8,
-        )
-        .map_err(unencodable)
+    let Size { width, height } = image.size();
+    if image.is_opaque() {
+        // Files are smaller without the transparency that nothing has.
+        let colors = colors(image, |&[r, g, b, _]| [r, g, b]);
+        encoder.write_image(&colors, width, height, ExtendedColorType::Rgb8)
+    } else {
+        encoder.write_image(image.as_bytes(), width, height, ExtendedColorType::Rgba8)
+    }
+    .map_err(unencodable)
+}
+
+fn colors(image: &PixelBuffer, color: impl Fn(&[u8; 4]) -> [u8; 3] + Sync) -> Vec<u8> {
+    let mut colors = vec![0; image.pixels().len() * 3];
+    let targets = colors.as_chunks_mut::<3>().0.par_iter_mut();
+    targets
+        .zip(image.pixels())
+        .for_each(|(target, pixel)| *target = color(pixel));
+    colors
 }
 
 fn attach(encoder: &mut impl ImageEncoder, metadata: &Metadata) {
@@ -115,15 +125,11 @@ fn unencodable(error: image::ImageError) -> CodecError {
 
 fn flattened(image: &PixelBuffer, background: Rgba8) -> Vec<u8> {
     let Rgba8([r, g, b, _]) = background;
-    image
-        .pixels()
-        .iter()
-        .flat_map(|&[pr, pg, pb, alpha]| {
-            let mix = |top: u8, bottom: u8| {
-                let alpha = u32::from(alpha);
-                ((u32::from(top) * alpha + u32::from(bottom) * (255 - alpha) + 127) / 255) as u8
-            };
-            [mix(pr, r), mix(pg, g), mix(pb, b)]
-        })
-        .collect()
+    colors(image, |&[pr, pg, pb, alpha]| {
+        let mix = |top: u8, bottom: u8| {
+            let alpha = u32::from(alpha);
+            ((u32::from(top) * alpha + u32::from(bottom) * (255 - alpha) + 127) / 255) as u8
+        };
+        [mix(pr, r), mix(pg, g), mix(pb, b)]
+    })
 }
