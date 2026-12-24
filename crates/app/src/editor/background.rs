@@ -482,3 +482,37 @@ impl Search {
         Coverage::new(size, values).ok()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs the network and Windows"]
+    fn github_can_be_reached_for_models() {
+        let folder = std::env::temp_dir().join(format!("vibeimage-model-{}", std::process::id()));
+        let path = folder.join(SILUETA.file_name);
+        let download = update::Download {
+            url: SILUETA.url,
+            sha256: SILUETA.sha256,
+            max_bytes: SILUETA.bytes,
+        };
+        download.save(&path, |_| true).unwrap();
+        let whole = fs::read(&path).unwrap();
+
+        // As if the app had been closed in the middle of it.
+        let half = whole.len() / 2;
+        fs::remove_file(&path).unwrap();
+        fs::write(path.with_extension("part"), &whole[..half]).unwrap();
+        let mut first = None;
+        download
+            .save(&path, |bytes| {
+                first.get_or_insert(bytes);
+                true
+            })
+            .unwrap();
+        assert!(first.is_some_and(|bytes| bytes > half as u64));
+        assert!(fs::read(&path).unwrap() == whole);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+}

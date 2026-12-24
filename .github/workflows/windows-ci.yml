@@ -74,7 +74,7 @@ jobs:
       - name: Test drawing
         run: cargo test --workspace --locked --test draw -- --ignored
 
-      - name: Update check reaches GitHub
+      - name: Updates and AI models can be downloaded
         run: cargo test --workspace --locked github_can_be_reached -- --ignored
 
   installer:
