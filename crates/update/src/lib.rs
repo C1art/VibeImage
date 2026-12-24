@@ -197,12 +197,14 @@ impl Download<'_> {
     ) -> Result<(), UpdateError> {
         let mut file = fs::File::options()
             .create(true)
+            .truncate(false)
             .read(true)
-            .append(true)
+            // Windows can't shorten files that are only open for appending.
+            .write(true)
             .open(path)?;
         let mut failures = 0;
         loop {
-            let before = file.metadata()?.len();
+            let before = file.seek(SeekFrom::End(0))?;
             let Err(error) = self.fetch(&mut file, before, progress) else {
                 break;
             };
@@ -251,6 +253,7 @@ impl Download<'_> {
         if response.status() != 206 {
             // This is the whole file.
             file.set_len(0)?;
+            file.seek(SeekFrom::Start(0))?;
             total = 0;
         }
         let expected = response
