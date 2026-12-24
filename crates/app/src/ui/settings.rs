@@ -120,6 +120,11 @@ fn show_viewer(ui: &mut Ui, settings: &mut Settings) {
     let strip = tr("Show a filmstrip below the image");
     style::toggle(ui, &mut settings.filmstrip, strip);
     ui.add_space(6.0);
+    section_title(ui, tr("Zooming in"));
+    let smooth = tr("Smooth out the pixels");
+    style::toggle(ui, &mut settings.smooth_zoom, smooth)
+        .on_hover_text(tr("Off shows every pixel as a square, as the editor does"));
+    ui.add_space(6.0);
     section_title(ui, tr("Mouse wheel"));
     let choices = [WheelAction::Zoom, WheelAction::Browse];
     let picked = choices.iter().position(|action| *action == settings.wheel);

@@ -31,6 +31,13 @@ pub struct ImageView {
     pub checkerboard: Checkerboard,
 }
 
+impl ImageView {
+    pub(crate) fn enlarges_smoothly(&self) -> bool {
+        let [x, y] = self.axis_x;
+        self.sampling == Sampling::Smooth && x.hypot(y) > 1.0
+    }
+}
+
 /// Matches `View` in `image.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

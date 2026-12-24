@@ -82,6 +82,8 @@ pub struct Settings {
     /// An update that shouldn't be offered again.
     pub skipped_version: Option<String>,
     pub filmstrip: bool,
+    /// Whether the viewer blends the pixels of an enlarged image instead of showing squares.
+    pub smooth_zoom: bool,
     /// Whether the controls lie on the image and disappear while the mouse rests.
     pub fading_controls: bool,
     /// Whether files open in the window that is already there.
@@ -98,6 +100,7 @@ impl Default for Settings {
             check_for_updates: true,
             skipped_version: None,
             filmstrip: false,
+            smooth_zoom: true,
             fading_controls: false,
             single_window: false,
             editor: EditorSettings::default(),
@@ -125,6 +128,7 @@ impl Settings {
             check_for_updates,
             skipped_version,
             filmstrip,
+            smooth_zoom,
             fading_controls,
             single_window,
             editor

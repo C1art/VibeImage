@@ -18,7 +18,8 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] EXIF orientation and ICC colors
 - [x] Clear messages for damaged, unsupported or oversized files
 - [x] Fit, 100%, zoom at the cursor, pan, fullscreen
-- [x] Checkerboard behind transparency; sharp pixels when zoomed in
+- [x] Checkerboard behind transparency
+- [x] Smooth image when zoomed in, or sharp pixels as a setting; always sharp in the editor
 - [x] Rotate and flip, and save the result to the file; JPEG without quality loss
 - [x] Previous and next image in the folder, preloaded
 - [x] Gallery of a folder, filmstrip and slideshow

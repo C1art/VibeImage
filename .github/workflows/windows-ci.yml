@@ -61,6 +61,10 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      # Windows draws without a graphics card too, so this checks the shaders with DirectX.
+      - name: Test drawing
+        run: cargo test -p render --locked -- --ignored
+
   installer:
     needs: check
     if: >-
