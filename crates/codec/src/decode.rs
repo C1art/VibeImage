@@ -3,7 +3,7 @@ use std::{fs::File, io::Cursor, io::Read, panic, path::Path};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use pixels::{PixelBuffer, Size};
 
-use crate::{CodecError, Format, Metadata, color::convert_to_srgb, psd, svg};
+use crate::{CodecError, Format, Metadata, Reorientation, color::convert_to_srgb, psd, svg};
 
 const MAX_FILE_BYTES: u64 = 2 << 30;
 const MAX_SIDE: u32 = 65_535;
@@ -100,13 +100,20 @@ fn decode_unguarded(bytes: &[u8], format: Format) -> Result<DecodedImage, CodecE
     let exif = decoder.exif_metadata().ok().flatten();
     let orientation = decoder.orientation().ok();
 
-    let mut image = DynamicImage::from_decoder(decoder)?;
-    if let Some(orientation) = orientation {
-        image.apply_orientation(orientation);
-    }
-
+    let image = DynamicImage::from_decoder(decoder)?;
     let size = Size::new(image.width(), image.height());
-    let pixels = PixelBuffer::from_rgba(size, image.into_rgba8().into_raw())?;
+    let pixels = match image {
+        DynamicImage::ImageRgb8(image) => PixelBuffer::from_rgb(size, image.as_raw())?,
+        image => PixelBuffer::from_rgba(size, image.into_rgba8().into_raw())?,
+    };
+    let change = orientation.map_or_else(Reorientation::default, |orientation| {
+        Reorientation::from_exif(orientation.to_exif().into())
+    });
+    let pixels = if change == Reorientation::default() {
+        pixels
+    } else {
+        change.apply(&pixels)
+    };
     let pixels = match &icc {
         Some(icc) => convert_to_srgb(pixels, icc),
         None => pixels,
