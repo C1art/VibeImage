@@ -133,6 +133,19 @@ impl Affine {
         })
     }
 
+    /// How far everything moves, if that is all that happens, and by whole pixels.
+    pub fn whole_offset(self) -> Option<(i64, i64)> {
+        // Over the largest images, a smaller error in scale doesn't add up to anything visible.
+        let is_near = |value: f32, target: f32, tolerance: f32| (value - target).abs() < tolerance;
+        let is_unscaled = is_near(self.a, 1.0, 1e-7)
+            && is_near(self.d, 1.0, 1e-7)
+            && is_near(self.b, 0.0, 1e-7)
+            && is_near(self.c, 0.0, 1e-7);
+        let (x, y) = (self.x.round(), self.y.round());
+        let is_whole = is_near(self.x, x, 1e-3) && is_near(self.y, y, 1e-3);
+        (is_unscaled && is_whole).then_some((x as i64, y as i64))
+    }
+
     /// How much lengths grow on average.
     pub fn mean_scale(self) -> f32 {
         (self.a * self.d - self.b * self.c).abs().sqrt()
