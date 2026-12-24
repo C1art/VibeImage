@@ -9,7 +9,9 @@ use document::{
 use pixels::{BufferError, PixelBuffer, Rgba8, Size};
 
 use crate::{
-    PixelArea, adjust, blur, effects,
+    PixelArea, adjust, blur,
+    cut::Cut,
+    effects,
     raster::{Raster, halved},
     retouch, shape,
     text::TextRenderer,
@@ -21,6 +23,8 @@ const SMALL: u64 = 3_000_000;
 const MAX_LEVELS: usize = 4;
 /// Finished around what is needed, so that moving a bit needs nothing new.
 const SLACK: f32 = 256.0;
+/// How visible hidden parts are where a mask is being painted.
+const HINT: f32 = 0.35;
 
 /// Content that has been worked on at one or more sizes. Level 0 is the full size, and each
 /// further one has half the size of the one before.
@@ -36,6 +40,7 @@ struct Edited {
     pixels: Arc<PixelBuffer>,
     /// What the newest retouch has replaced. It keeps changing while it is being painted.
     before_newest: Option<(PixelArea, PixelBuffer)>,
+    cut: Option<Cut>,
     finished: Option<Finished>,
 }
 
@@ -47,6 +52,8 @@ pub(crate) struct Finished {
     filters: Filters,
     effects: Effects,
     mask: Option<Mask>,
+    /// Whether what the mask hides is faintly visible.
+    is_revealed: bool,
     /// The part that is correct.
     usable: PixelArea,
     /// The part that the rasters have.
@@ -56,13 +63,14 @@ pub(crate) struct Finished {
 }
 
 impl Finished {
-    fn is_current(&self, layer: &Layer, needed: PixelArea) -> bool {
+    fn is_current(&self, layer: &Layer, is_revealed: bool, needed: PixelArea) -> bool {
         self.adjustments == layer.adjustments
             && self.levels == layer.levels
             && self.curves == layer.curves
             && self.filters == layer.filters
             && self.effects == layer.effects
             && self.mask == layer.mask
+            && self.is_revealed == is_revealed
             && self.usable.contains(needed)
     }
 }
@@ -162,6 +170,7 @@ impl CachedLayer {
                         retouches: layer.retouches.clone(),
                         pixels: small,
                         before_newest: None,
+                        cut: None,
                         finished: None,
                     }
                 }
@@ -173,6 +182,7 @@ impl CachedLayer {
                     retouches: Vec::new(),
                     pixels: self.original(level, text)?,
                     before_newest: None,
+                    cut: None,
                     finished: None,
                 },
             };
@@ -204,6 +214,7 @@ impl CachedLayer {
     pub fn finish(
         &mut self,
         layer: &Layer,
+        is_revealed: bool,
         level: usize,
         needed: Option<PixelArea>,
         text: &mut Option<TextRenderer>,
@@ -219,7 +230,7 @@ impl CachedLayer {
         let is_current = edited
             .finished
             .as_ref()
-            .is_some_and(|finished| finished.is_current(layer, wanted));
+            .is_some_and(|finished| finished.is_current(layer, is_revealed, wanted));
         if !is_current {
             let size = extent.all.size();
             let is_small = u64::from(size.width) * u64::from(size.height) <= SMALL;
@@ -228,19 +239,37 @@ impl CachedLayer {
             } else {
                 wanted.expanded(SLACK).intersection(extent.all)
             };
-            edited.finished = Some(finish(layer, &edited.pixels, scale, &extent, usable)?);
+            edited.cut_out(layer, mean(scale))?;
+            edited.finished = Some(finish(layer, is_revealed, edited, scale, &extent, usable)?);
         }
         Ok(edited.finished.as_mut())
     }
 }
 
 impl Edited {
+    /// Brings the shape of the mask up to date.
+    fn cut_out(&mut self, layer: &Layer, scale: f32) -> Result<(), BufferError> {
+        let mask = layer.mask.as_ref().filter(|mask| mask.enabled);
+        // A mask that is only turned off keeps what has been worked out.
+        if let Some(mask) = mask
+            && let Some(shape) = &mask.shape
+        {
+            let known = self.cut.take();
+            self.cut = Some(match known {
+                Some(cut) if cut.is_for(shape, mask.edges) => cut,
+                known => Cut::new(known, &self.pixels, shape, mask.edges, scale)?,
+            });
+        }
+        Ok(())
+    }
+
     /// Without the newest retouch if that one has changed. `None` if older ones have as well.
     fn up_to(mut self, retouches: &[Retouch]) -> Option<Self> {
         if retouches.starts_with(&self.retouches) {
             return Some(self);
         }
         self.retouches.pop();
+        self.cut = None;
         self.finished = None;
         let (area, before) = self.before_newest.take()?;
         if !retouches.starts_with(&self.retouches) {
@@ -277,6 +306,7 @@ impl Edited {
             retouch::apply(pixels, &retouch)?;
         }
         self.retouches = retouches.to_vec();
+        self.cut = None;
         self.finished = None;
         Ok(())
     }
@@ -316,7 +346,8 @@ fn mean(scale: Point) -> f32 {
 
 fn finish(
     layer: &Layer,
-    edited: &Arc<PixelBuffer>,
+    is_revealed: bool,
+    edited: &Edited,
     scale: Point,
     extent: &Extent,
     usable: PixelArea,
@@ -330,16 +361,40 @@ fn finish(
     let reach = extent.blur * 3.0 + sharpen_reach + extent.effects;
     let mut area = usable.expanded(reach).intersection(extent.content);
     let mask = layer.mask.as_ref().filter(|mask| mask.enabled);
-    let is_untouched = area == PixelArea::whole(edited.size())
+    let mask =
+        mask.filter(|mask| mask.shape.is_some() || mask.starts_hidden || !mask.strokes.is_empty());
+    let content = &edited.pixels;
+    let is_untouched = area == PixelArea::whole(content.size())
         && mask.is_none()
         && layer.adjustments.is_neutral()
         && layer.filters.is_neutral()
         && layer.levels == Levels::default()
         && layer.curves == Curves::default();
     let mut pixels = if is_untouched {
-        Arc::clone(edited)
+        Arc::clone(content)
     } else {
-        let mut pixels = retouch::cropped(edited, area)?;
+        let cut = edited.cut.as_ref();
+        let cut = cut.filter(|_| mask.is_some_and(|mask| mask.shape.is_some()));
+        let shape = cut.map(|cut| &*cut.visible);
+        let mut visibility = mask.map(|mask| retouch::visibility(mask, shape, area, scale));
+        if is_revealed {
+            for share in visibility.iter_mut().flatten() {
+                *share = share.max(HINT);
+            }
+        }
+        let mut pixels = match cut.and_then(|cut| Some((cut.colors.as_ref()?, &cut.visible))) {
+            Some((colors, shape)) => {
+                let mut pixels = retouch::cropped(colors, area)?;
+                if let Some(visibility) = &visibility
+                    && (is_revealed || mask.is_some_and(|mask| !mask.strokes.is_empty()))
+                {
+                    let original = retouch::cropped(content, area)?;
+                    retouch::restore_colors(&mut pixels, &original, shape, area, visibility);
+                }
+                pixels
+            }
+            None => retouch::cropped(content, area)?,
+        };
         adjust::apply(&mut pixels, &layer.adjustments);
         adjust::apply_tones(&mut pixels, &layer.levels, &layer.curves);
         if layer.filters.grayscale {
@@ -350,9 +405,8 @@ fn finish(
         }
         blur::blur(&mut pixels, extent.blur)?;
         blur::sharpen(&mut pixels, layer.filters.sharpen, mean)?;
-        if let Some(mask) = mask {
-            let origin = Point::new(area.left as f32, area.top as f32);
-            retouch::apply_mask(&mut pixels, mask, edited.size(), scale, origin);
+        if let Some(visibility) = visibility {
+            retouch::hide(&mut pixels, &visibility);
         }
         Arc::new(pixels)
     };
@@ -381,6 +435,7 @@ fn finish(
         filters: layer.filters,
         effects: layer.effects,
         mask: layer.mask.clone(),
+        is_revealed,
         usable,
         area,
         raster: Raster::new(pixels),

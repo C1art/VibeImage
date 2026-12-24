@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use document::{
     Alignment, BlendMode, Document, DocumentError, EditKey, FlipAxis, History, LayerContent, Mask,
-    Obscure, Outline, Point, Region, RegionShape, Retouch, Shadow, ShapeContent, ShapeKind, Stroke,
-    StrokeMode, TextContent, read_project, write_project,
+    MaskEdges, Obscure, Outline, Point, Region, RegionShape, Retouch, Shadow, ShapeContent,
+    ShapeKind, Stroke, StrokeMode, TextContent, read_project, write_project,
 };
 use pixels::{Coverage, PixelBuffer, QuarterTurn, Rgba8, Size};
 
@@ -62,6 +62,7 @@ fn document_of_version_1() -> Document {
         starts_hidden: true,
         shape: None,
         strokes: vec![stroke(StrokeMode::Paint)],
+        ..Mask::default()
     });
     layer.retouches = vec![
         Retouch::Stroke(stroke(StrokeMode::Erase)),
@@ -101,6 +102,11 @@ fn full_document() -> Document {
             Coverage::new(Size::new(3, 2), vec![0, 1, 127, 128, 254, 255]).unwrap(),
         )),
         strokes: vec![stroke(StrokeMode::Erase)],
+        edges: MaskEdges {
+            shift: -1.5,
+            softness: 2.0,
+            cleans_colors: true,
+        },
     });
     layer.retouches = vec![
         Retouch::Stroke(Arc::new(clipped)),

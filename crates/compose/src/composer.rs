@@ -17,6 +17,8 @@ use crate::{
 pub struct Composer {
     text: Option<TextRenderer>,
     layers: HashMap<LayerId, CachedLayer>,
+    /// Shows faintly what the mask of this layer hides, for painting on that mask.
+    pub revealed: Option<LayerId>,
 }
 
 impl fmt::Debug for Composer {
@@ -138,6 +140,7 @@ impl Composer {
             if !layer.visible || layer.opacity <= 0.0 {
                 continue;
             }
+            let is_revealed = self.revealed == Some(layer.id());
             let entry = cached(&mut self.layers, layer);
             let placing = placing(layer, entry, scale, area, quality, &mut self.text)?;
             let needed = match quality {
@@ -149,7 +152,9 @@ impl Composer {
                     Some(needed)
                 }
             };
-            if let Some(finished) = entry.finish(layer, placing.level, needed, &mut self.text)? {
+            if let Some(finished) =
+                entry.finish(layer, is_revealed, placing.level, needed, &mut self.text)?
+            {
                 let scale = placing.to_target.mean_scale();
                 finished.raster.prepare(scale);
                 if let Some(shadow) = &mut finished.shadow {
