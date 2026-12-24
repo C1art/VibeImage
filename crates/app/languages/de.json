@@ -236,7 +236,7 @@
   "Limit painting, copying and clearing to a part of the picture": "Malen, Kopieren und Leeren auf einen Teil des Bildes beschränken",
   "Line": "Linie",
   "Longest side": "Längste Seite",
-  "Look for them once a day": "Einmal am Tag danach suchen",
+  "Look for them when the app starts": "Beim Start der App danach suchen",
   "Looking for the background…": "Der Hintergrund wird gesucht…",
   "Lower quality makes smaller files": "Geringere Qualität ergibt kleinere Dateien",
   "Make parts of the layer transparent": "Teile der Ebene durchsichtig machen",

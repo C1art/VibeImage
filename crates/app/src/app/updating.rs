@@ -1,11 +1,6 @@
-//! Looks for a newer version now and then, and installs it if the user wants to.
+//! Looks for a newer version at every start, and installs it if the user wants to.
 
-use std::{
-    env,
-    path::Path,
-    thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{env, path::Path, thread, time::Duration};
 
 use update::Update;
 
@@ -14,14 +9,13 @@ use crate::language::tr;
 use crate::tf;
 use crate::{
     editor::{Close, Editor},
-    files::{self, FileResult},
+    files::FileResult,
     loader::AppEvent,
     platform,
 };
 
-const DAY: u64 = 24 * 60 * 60;
 /// Leaves the first moments to the image the user wants to see.
-const DELAY: Duration = Duration::from_secs(5);
+const DELAY: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Default)]
 pub struct UpdateState {
@@ -49,14 +43,8 @@ impl UpdateState {
 
 impl App {
     pub(super) fn look_for_updates(&mut self) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| time.as_secs());
-        let last = self.library.last_update_check;
-        // A time in the future means that the clock was wrong.
-        let is_due = last > now || now - last >= DAY;
         let is_wanted = self.library.settings.check_for_updates && !cfg!(debug_assertions);
-        if self.update.looked || self.benchmark || !is_wanted || !is_due {
+        if self.update.looked || self.benchmark || !is_wanted {
             return;
         }
         self.update.looked = true;
@@ -67,12 +55,8 @@ impl App {
                 return;
             };
             // Being offline is normal and not worth a message.
-            if let Ok(update) = update::check(&current) {
-                let library = files::update_library(|library| library.last_update_check = now);
-                let _ = proxy.send_event(AppEvent::FileTask(library));
-                if let Some(update) = update {
-                    let _ = proxy.send_event(AppEvent::FileTask(FileResult::UpdateFound(update)));
-                }
+            if let Ok(Some(update)) = update::check(&current) {
+                let _ = proxy.send_event(AppEvent::FileTask(FileResult::UpdateFound(update)));
             }
         });
     }

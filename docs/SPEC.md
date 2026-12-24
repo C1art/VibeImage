@@ -63,4 +63,4 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] App icon and version info
 - [x] Installer for the current user, with "Open with" entries and project file association (Windows CI installs, starts and uninstalls it; nobody has used it by hand yet)
 - [x] Merging a new version into `main` builds and publishes a GitHub release
-- [~] Daily update check that offers the new installer (`dev`, installing an update has not been tried)
+- [~] Update check at every start that offers the new installer (`dev`, installing an update has not been tried)

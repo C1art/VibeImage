@@ -210,7 +210,7 @@ fn show_settings(ui: &mut Ui, settings: &mut Settings) {
             ui.label(tr("Updates"));
             ui.checkbox(
                 &mut settings.check_for_updates,
-                tr("Look for them once a day"),
+                tr("Look for them when the app starts"),
             );
             ui.end_row();
         });
