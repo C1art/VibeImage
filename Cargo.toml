@@ -17,6 +17,7 @@ document = { path = "crates/document" }
 library = { path = "crates/library" }
 pixels = { path = "crates/pixels" }
 render = { path = "crates/render" }
+style = { path = "crates/style" }
 update = { path = "crates/update" }
 
 arboard = { version = "3.7", default-features = false, features = ["image-data"] }

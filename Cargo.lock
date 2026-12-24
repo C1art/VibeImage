@@ -3387,6 +3387,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "style"
+version = "0.2.2"
+dependencies = [
+ "egui",
+ "serde",
+]
+
+[[package]]
 name = "svgtypes"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
