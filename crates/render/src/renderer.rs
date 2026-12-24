@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::OnceLock};
 
 use bytemuck::{Pod, Zeroable};
 use pixels::{PixelBuffer, Size};
@@ -18,7 +18,10 @@ const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    target: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
+    /// See [`prepare_enlarging`](Renderer::prepare_enlarging).
+    enlarging: OnceLock<wgpu::RenderPipeline>,
     downsample: wgpu::RenderPipeline,
     view_layout: wgpu::BindGroupLayout,
     tile_layout: wgpu::BindGroupLayout,
@@ -106,23 +109,18 @@ impl Renderer {
             entries: &[texture_entry(0), sampler_entry(1)],
         });
 
-        let pipeline = create_pipeline(
+        let pipeline = create_image_pipeline(
             device,
-            "image",
             include_str!("../shaders/image.wgsl"),
+            "fragment",
             &[&view_layout, &tile_layout],
-            &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<TileInstance>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
-            })],
-            wgpu::PrimitiveTopology::TriangleStrip,
             target,
         );
         let downsample = create_pipeline(
             device,
             "downsample",
             include_str!("../shaders/downsample.wgsl"),
+            "fragment",
             &[&downsample_layout],
             &[],
             wgpu::PrimitiveTopology::TriangleList,
@@ -132,7 +130,9 @@ impl Renderer {
         Self {
             device: device.clone(),
             queue: queue.clone(),
+            target,
             pipeline,
+            enlarging: OnceLock::new(),
             downsample,
             view_layout,
             tile_layout,
@@ -147,6 +147,23 @@ impl Renderer {
                 wgpu::MipmapFilterMode::Nearest,
             ),
         }
+    }
+
+    /// Makes enlarged images smooth. They are drawn more coarsely until this is done, as it takes
+    /// too long to delay the first image for it.
+    pub fn prepare_enlarging(&self) {
+        self.enlarging.get_or_init(|| {
+            create_image_pipeline(
+                &self.device,
+                concat!(
+                    include_str!("../shaders/image.wgsl"),
+                    include_str!("../shaders/enlarge.wgsl")
+                ),
+                "enlarge",
+                &[&self.view_layout, &self.tile_layout],
+                self.target,
+            )
+        });
     }
 
     /// Copies an image to the GPU. Slow for large images, so call it from a worker thread.
@@ -202,14 +219,15 @@ impl Renderer {
         }
     }
 
-    /// Sets where the next [`draw`](Self::draw) puts the image.
+    /// Has to be called with the same view before [`draw`](Self::draw).
     pub fn set_view(&self, image: &GpuImage, view: &ImageView) {
         self.queue
             .write_buffer(&image.view, 0, bytemuck::bytes_of(&ViewUniform::from(view)));
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, image: &GpuImage) {
-        pass.set_pipeline(&self.pipeline);
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, image: &GpuImage, view: &ImageView) {
+        let enlarging = self.enlarging.get().filter(|_| view.enlarges_smoothly());
+        pass.set_pipeline(enlarging.unwrap_or(&self.pipeline));
         pass.set_bind_group(0, &image.view_group, &[]);
         pass.set_vertex_buffer(0, image.instances.slice(..));
         for (index, tile) in (0..).zip(&image.tiles) {
@@ -316,10 +334,38 @@ impl Renderer {
     }
 }
 
+fn create_image_pipeline(
+    device: &wgpu::Device,
+    shader: &'static str,
+    fragment: &str,
+    layouts: &[&wgpu::BindGroupLayout],
+    target: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    create_pipeline(
+        device,
+        "image",
+        shader,
+        fragment,
+        layouts,
+        &[Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<TileInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+        })],
+        wgpu::PrimitiveTopology::TriangleStrip,
+        target,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a thin layer over the descriptor"
+)]
 fn create_pipeline(
     device: &wgpu::Device,
     label: &str,
     shader: &'static str,
+    fragment: &str,
     layouts: &[&wgpu::BindGroupLayout],
     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
     topology: wgpu::PrimitiveTopology,
@@ -352,7 +398,7 @@ fn create_pipeline(
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: &module,
-            entry_point: Some("fragment"),
+            entry_point: Some(fragment),
             compilation_options: Default::default(),
             targets: &[Some(target.into())],
         }),

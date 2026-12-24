@@ -40,8 +40,11 @@ fn fragment(input: VertexOutput) -> @location(0) vec4f {
     let smoothed = textureSampleBias(tile, smooth_sampler, input.uv, SMOOTH_LOD_BIAS);
     let sharpened = textureSampleLevel(tile, sharp_sampler, input.uv, 0.0);
     let color = select(smoothed, sharpened, view.sharp != 0u);
+    return on_checkerboard(color, input.position.xy);
+}
 
-    let cell = vec2u(input.position.xy / view.checker_size);
+fn on_checkerboard(color: vec4f, position: vec2f) -> vec4f {
+    let cell = vec2u(position / view.checker_size);
     let checker = select(view.checker_light, view.checker_dark, ((cell.x + cell.y) & 1u) == 1u);
     return vec4f(color.rgb + checker.rgb * (1.0 - color.a), 1.0);
 }

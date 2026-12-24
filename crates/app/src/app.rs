@@ -10,6 +10,7 @@ use std::{
     env, io,
     path::{Path, PathBuf},
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -50,7 +51,7 @@ use window::WindowState;
 
 const ZOOM_STEP: f32 = 1.25;
 const FRAME_RETRY: Duration = Duration::from_millis(250);
-/// From here on, single pixels are worth seeing as squares.
+/// From here on, squares are drawn where single pixels should be visible.
 const SHARP_FROM_SCALE: f32 = 2.0;
 /// Makes the app report its startup time and quit; used by the startup benchmark.
 pub const BENCHMARK_VARIABLE: &str = "VIBEIMAGE_STARTUP_BENCHMARK";
@@ -450,11 +451,20 @@ impl App {
                 .into_iter()
                 .collect(),
         };
-        for &(image, placement, scale) in &images {
-            let scale_factor = window.scale_factor() as f32;
-            let view = image_view(placement, scale, size, scale_factor);
+        // Editing needs to be exact to the pixel.
+        let is_smooth = self.editor.is_none() && self.library.settings.smooth_zoom;
+        let scale_factor = window.scale_factor() as f32;
+        let images = images.into_iter().map(|(image, placement, scale)| {
+            let sampling = if is_smooth || scale < SHARP_FROM_SCALE {
+                Sampling::Smooth
+            } else {
+                Sampling::Sharp
+            };
+            let view = image_view(placement, sampling, size, scale_factor);
             gpu.renderer.set_view(image, &view);
-        }
+            (image, view)
+        });
+        let images: Vec<_> = images.collect();
 
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         if let Some(interface) = &mut self.interface {
@@ -477,8 +487,8 @@ impl App {
                     ..Default::default()
                 })
                 .forget_lifetime();
-            for (image, ..) in &images {
-                gpu.renderer.draw(&mut pass, image);
+            for (image, view) in &images {
+                gpu.renderer.draw(&mut pass, image, view);
             }
             if let Some(interface) = &self.interface {
                 interface.draw(&mut pass, pixel_size);
@@ -504,6 +514,11 @@ impl App {
             event_loop.exit();
             return;
         }
+        let renderer = gpu.renderer.clone();
+        // Without it, enlarged images are only less smooth.
+        let _ = thread::Builder::new()
+            .name("enlarging".into())
+            .spawn(move || renderer.prepare_enlarging());
         self.interface = Some(Interface::new(gpu, window));
         self.on_window_moved();
         self.apply_settings();
@@ -808,7 +823,7 @@ fn change_view(view: &mut View, command: Command) {
 
 fn image_view(
     placement: Placement,
-    scale: f32,
+    sampling: Sampling,
     target_size: [f32; 2],
     scale_factor: f32,
 ) -> ImageView {
@@ -818,11 +833,7 @@ fn image_view(
         axis_y: placement.axis_y,
         origin: placement.origin,
         target_size,
-        sampling: if scale >= SHARP_FROM_SCALE {
-            Sampling::Sharp
-        } else {
-            Sampling::Smooth
-        },
+        sampling,
         checkerboard: Checkerboard {
             cell: 8.0 * scale_factor,
             light: gray(42),
