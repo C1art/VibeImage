@@ -10,8 +10,7 @@ use pixels::Rgba8;
 use style::section;
 
 use super::{
-    Editor,
-    background::has_background,
+    Editor, EditorAction, WantedSettings,
     color::color_button,
     geometry::bounds,
     widgets::{Change, ROW_HEIGHT, SliderRow, icon_button, row_label},
@@ -21,8 +20,17 @@ use crate::language::{key, tr};
 const MAX_SIDE: f32 = 100_000.0;
 
 impl Editor {
-    pub(super) fn show_properties(&mut self, ui: &mut Ui, layer: &Layer) {
+    pub(super) fn show_properties(
+        &mut self,
+        ui: &mut Ui,
+        layer: &Layer,
+        actions: &mut Vec<EditorAction>,
+    ) {
         ui.spacing_mut().item_spacing.y = 6.0;
+        if self.wanted_settings == Some(WantedSettings::Content) {
+            self.wanted_settings = None;
+            ui.scroll_to_cursor(Some(egui::Align::Min));
+        }
         let id = layer.id();
         match &layer.content {
             LayerContent::Text(_) => {
@@ -64,10 +72,7 @@ impl Editor {
         section(ui, tr("Outline and shadow"), false, has_effects, |ui| {
             self.show_effects(ui, layer);
         });
-        let has_mask = layer.mask.is_some();
-        section(ui, tr("Mask"), has_mask, has_mask, |ui| {
-            self.show_mask(ui, layer);
-        });
+        self.show_mask_section(ui, layer, actions);
     }
 
     fn show_blending(&mut self, ui: &mut Ui, layer: &Layer) {
@@ -328,80 +333,6 @@ impl Editor {
             change = change.or(shadow_direction(ui, &mut shadow.offset, unit));
         }
         self.apply(change, id, "effects", |layer| layer.effects = effects);
-    }
-
-    fn show_mask(&mut self, ui: &mut Ui, layer: &Layer) {
-        let id = layer.id();
-        let Some(mask) = &layer.mask else {
-            ui.weak(tr("Hides parts of the layer without deleting them."));
-            let (text, hint) = if self.selection.is_some() {
-                (
-                    tr("Mask from selection"),
-                    tr("Only the selected area stays visible"),
-                )
-            } else {
-                (
-                    tr("Add mask"),
-                    tr("Then paint with the eraser to hide and with the brush to show"),
-                )
-            };
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(text).on_hover_text(hint).clicked() {
-                    self.add_mask(id);
-                }
-                let hint = tr("Makes a mask that shows only the subject");
-                if has_background(layer)
-                    && ui
-                        .button(tr("Remove background…"))
-                        .on_hover_text(hint)
-                        .clicked()
-                {
-                    self.open_background_removal();
-                }
-            });
-            return;
-        };
-        let mut enabled = mask.enabled;
-        style::toggle(ui, &mut enabled, tr("Use the mask"))
-            .on_hover_text(tr("Turn off to compare"));
-        style::toggle(
-            ui,
-            &mut self.paints_mask,
-            tr("Brush and eraser change the mask"),
-        )
-        .on_hover_text(tr("Turn off to paint on the layer itself"));
-        ui.horizontal(|ui| {
-            let hint = tr("Start over with everything hidden");
-            if ui.button(tr("Hide all")).on_hover_text(hint).clicked() {
-                self.reset_mask(id, true);
-            }
-            let hint = tr("Start over with everything visible");
-            if ui.button(tr("Show all")).on_hover_text(hint).clicked() {
-                self.reset_mask(id, false);
-            }
-            let hint = tr("Everything becomes visible again");
-            if ui.button(tr("Remove")).on_hover_text(hint).clicked() {
-                self.paints_mask = false;
-                self.edit_layer(id, |layer| layer.mask = None);
-            }
-        });
-        if enabled != mask.enabled {
-            self.edit_layer(id, |layer| {
-                if let Some(mask) = &mut layer.mask {
-                    mask.enabled = enabled;
-                }
-            });
-        }
-    }
-
-    fn reset_mask(&mut self, id: LayerId, starts_hidden: bool) {
-        self.edit_layer(id, |layer| {
-            if let Some(mask) = &mut layer.mask {
-                mask.strokes.clear();
-                mask.shape = None;
-                mask.starts_hidden = starts_hidden;
-            }
-        });
     }
 
     /// Everything that happens to one control until it is let go becomes one step to undo.

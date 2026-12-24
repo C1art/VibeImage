@@ -52,7 +52,11 @@ impl App {
                 return true;
             }
             Command::Edit => {
-                self.edit_shown();
+                self.edit_shown(false);
+                return true;
+            }
+            Command::RemoveBackground => {
+                self.edit_shown(true);
                 return true;
             }
             Command::NewCanvas => {
@@ -242,6 +246,17 @@ impl App {
             FileResult::UpdateFailed(reason) => self.on_update_failed(&reason),
             FileResult::EditorReady(source) => self.start_editor(*source),
             FileResult::LayerReady { name, image } => self.add_to_editor(&name, image),
+            FileResult::BackgroundReady {
+                session,
+                layer,
+                name,
+                image,
+            } => {
+                let is_same = session == self.editor_session;
+                if let Some(editor) = self.editor.as_mut().filter(|_| is_same) {
+                    editor.add_background_image(layer, &name, image);
+                }
+            }
             FileResult::ProjectSaved {
                 session,
                 path,

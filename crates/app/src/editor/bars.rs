@@ -88,7 +88,7 @@ impl Editor {
             .show(ui, |ui| {
                 // Leaves room for the scroll bar.
                 ui.set_max_width(ui.available_width() - 8.0);
-                self.show_properties(ui, &layer);
+                self.show_properties(ui, &layer, actions);
             });
     }
 
@@ -343,6 +343,16 @@ impl Editor {
             "Layers line up with the canvas and each other. Hold Ctrl for the opposite.",
         ));
         style::separator(ui);
+        let can_remove = self
+            .selected_layer()
+            .is_some_and(|layer| has_background(layer) && layer.mask.is_none());
+        if can_remove {
+            let icon = Some(style::Icon::Glyph(icon::USER_FOCUS));
+            if style::button(ui, Kind::Ghost, icon, tr("Remove background")).clicked() {
+                self.open_background_removal();
+            }
+            style::separator(ui);
+        }
         ui.weak(if is_selected {
             tr("Drag to move. Shift: straight, or free proportions.")
         } else {
@@ -430,6 +440,9 @@ impl Editor {
             .show_in_bar(ui, &mut settings.brush_hardness);
         SliderRow::percent(tr("Opacity"), tr("How strong each stroke is"), 0.01, 1.0)
             .show_in_bar(ui, &mut settings.brush_opacity);
+        if tool == Tool::Brush && paints_mask {
+            style::toggle(ui, &mut self.reveals_hidden, tr("Show hidden parts"));
+        }
         style::separator(ui);
         if self.selected_layer().is_some_and(|layer| !layer.visible) {
             let color = ui.visuals().warn_fg_color;

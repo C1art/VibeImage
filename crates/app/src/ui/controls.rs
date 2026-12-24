@@ -357,6 +357,9 @@ fn show_menu(
         let explorer = tr("Show in Explorer");
         let command = Command::ShowInFolder;
         entry(ui, is_file, icon::FOLDER, explorer, "Ctrl+E", command);
+        let remove = tr("Remove background…");
+        let command = Command::RemoveBackground;
+        entry(ui, true, icon::USER_FOCUS, remove, "B", command);
         let convert = tr("Convert or resize");
         entry(ui, is_file, icon::SWAP, convert, "", Command::Convert);
         let print = tr("Print");

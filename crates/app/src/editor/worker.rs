@@ -12,7 +12,7 @@ use pixels::{BufferError, PixelBuffer, Rgba8, Size};
 use render::{GpuImage, Renderer};
 
 use super::{
-    background::RemovalEvent,
+    background::{RemovalEvent, appearance},
     selection::Combine,
     tones::{Histogram, histogram, tonal_range},
 };
@@ -63,6 +63,8 @@ pub enum WorkerEvent {
     Selected(Vec<Vec<Point>>, Combine),
     /// The darkest and brightest colors of a layer.
     TonalRange(LayerId, (f32, f32)),
+    /// What may be behind a layer.
+    Backdrop(LayerId, PixelBuffer),
     /// How removing a background is going.
     Removal {
         cancelled: Arc<AtomicBool>,
@@ -78,6 +80,8 @@ pub struct PreviewRequest {
     pub scale: f32,
     /// The part to compose, in pixels of the scaled canvas.
     pub area: PixelArea,
+    /// The layer to show hidden parts of.
+    pub revealed: Option<LayerId>,
 }
 
 /// A click with the magic wand.
@@ -94,6 +98,7 @@ enum Request {
     Preview(PreviewRequest),
     Wand(WandRequest),
     TonalRange(Box<Layer>),
+    Backdrop(Box<Layer>),
 }
 
 /// Composes previews on its own thread, always for the newest version of the document.
@@ -136,6 +141,10 @@ impl PreviewWorker {
     pub fn measure_tones(&self, layer: Layer) {
         let _ = self.requests.send(Request::TonalRange(Box::new(layer)));
     }
+
+    pub fn guess_backdrop(&self, layer: Layer) {
+        let _ = self.requests.send(Request::Backdrop(Box::new(layer)));
+    }
 }
 
 /// The part of the scaled canvas to compose so that `visible` can be shown, with some room for
@@ -171,6 +180,7 @@ impl<F: Fn(WorkerEvent)> Worker<F> {
                     Request::Preview(request) => preview = Some(request),
                     Request::Wand(request) => self.select(&request),
                     Request::TonalRange(layer) => self.measure_tones(*layer),
+                    Request::Backdrop(layer) => self.guess_backdrop(&layer),
                 }
             }
             if let Some(request) = preview
@@ -183,7 +193,10 @@ impl<F: Fn(WorkerEvent)> Worker<F> {
 
     fn compose(&mut self, request: &PreviewRequest) -> Result<(), BufferError> {
         let document = &request.document;
-        let preview = self.part(document, request.scale, request.area)?;
+        self.composer.revealed = request.revealed;
+        let preview = self.part(document, request.scale, request.area);
+        self.composer.revealed = None;
+        let preview = preview?;
         let sizes = document
             .layers()
             .iter()
@@ -267,6 +280,13 @@ impl<F: Fn(WorkerEvent)> Worker<F> {
                     compose::similar_area(&image, start, request.tolerance, request.everywhere);
                 WorkerEvent::Selected(outlines, request.combine)
             }
+            Err(error) => WorkerEvent::Failed(error.to_string()),
+        });
+    }
+
+    fn guess_backdrop(&mut self, layer: &Layer) {
+        (self.report)(match self.composer.backdrop(&appearance(layer)) {
+            Ok(image) => WorkerEvent::Backdrop(layer.id(), image),
             Err(error) => WorkerEvent::Failed(error.to_string()),
         });
     }
