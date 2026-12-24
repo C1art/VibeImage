@@ -2,9 +2,11 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-use egui::{Align, Align2, Color32, Layout, Rect, Sense, Ui, Vec2};
+use egui::{Align, Align2, Color32, Layout, Rect, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use style::Kind;
 
+use super::parts::hint;
 use crate::language::tr;
 use crate::tf;
 use crate::{command::Command, folder::Folder, thumbnails::Thumbnails};
@@ -63,34 +65,40 @@ pub(super) fn show(
     commands: &mut Vec<Command>,
 ) {
     egui::Panel::top("gallery actions")
-        .exact_size(super::BAR_HEIGHT)
+        .exact_size(super::TOP_HEIGHT)
+        .frame(style::bar_frame())
         .show(ui, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add_space(4.0);
-                match gallery.selected.len() {
-                    0 => ui.label(tf!("{count} images", count = folder.len())),
-                    count => ui.label(tf!(
+                let back = Some(icon::ARROW_LEFT.into());
+                if style::button(ui, Kind::Ghost, back, tr("Viewer"))
+                    .on_hover_text(tr("Close (Esc)"))
+                    .clicked()
+                {
+                    commands.push(Command::ToggleGallery);
+                }
+                let count = match gallery.selected.len() {
+                    0 => tf!("{count} images", count = folder.len()),
+                    count => tf!(
                         "{count} of {total} selected",
                         count = count,
                         total = folder.len()
-                    )),
+                    ),
                 };
+                ui.label(RichText::new(count).size(14.5).strong());
                 if gallery.selected.is_empty() {
-                    ui.weak(tr("Ctrl+click or Space selects"));
-                } else if ui.button(tr("Clear")).clicked() {
+                    hint(ui, tr("Ctrl+click or Space selects"));
+                } else if style::button(ui, Kind::Ghost, None, tr("Clear")).clicked() {
                     gallery.selected.clear();
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .button(icon::X)
-                        .on_hover_text(tr("Close (Esc)"))
-                        .clicked()
-                    {
-                        commands.push(Command::ToggleGallery);
+                    let settings = tr("Settings (Ctrl+,)");
+                    if style::icon_button(ui, icon::GEAR_SIX, 34.0, settings).clicked() {
+                        commands.push(Command::ToggleSettings);
                     }
-                    let convert = egui::Button::new(format!("{} {}", icon::SWAP, tr("Convert")));
-                    if ui
-                        .add_enabled(folder.len() > 0, convert)
+                    let swap = Some(icon::SWAP.into());
+                    let is_possible = folder.len() > 0;
+                    let convert = tr("Convert");
+                    if style::button_enabled(ui, Kind::Primary, swap, convert, is_possible)
                         .on_hover_text(tr("Convert or resize the selected images, or all of them"))
                         .clicked()
                     {
@@ -101,7 +109,7 @@ pub(super) fn show(
         });
     egui::CentralPanel::default().show(ui, |ui| {
         if folder.len() == 0 {
-            ui.centered_and_justified(|ui| ui.weak(tr("There are no images in this folder")));
+            ui.centered_and_justified(|ui| hint(ui, tr("There are no images in this folder")));
             return;
         }
         gallery.columns = ((ui.available_width() / CELL.x) as usize).max(1);
@@ -145,20 +153,18 @@ fn show_cell(
     commands: &mut Vec<Command>,
 ) {
     let response = ui.interact(rect, ui.scope_id().with(index), Sense::click());
-    let visuals = ui.visuals();
     let frame = rect.shrink(4.0);
     let is_selected = gallery.selected.contains(&index);
     if is_selected {
-        ui.painter()
-            .rect_filled(frame, 6.0, visuals.selection.bg_fill);
+        let fill = style::accent().gamma_multiply(0.35);
+        ui.painter().rect_filled(frame, 8.0, fill);
     } else if response.hovered() {
-        let fill = visuals.widgets.hovered.weak_bg_fill;
-        ui.painter().rect_filled(frame, 6.0, fill);
+        ui.painter().rect_filled(frame, 8.0, style::HOVER);
     }
     if index == gallery.cursor {
-        let stroke = visuals.selection.stroke;
+        let stroke = egui::Stroke::new(1.5, style::accent());
         ui.painter()
-            .rect_stroke(frame, 6.0, stroke, egui::StrokeKind::Inside);
+            .rect_stroke(frame, 8.0, stroke, egui::StrokeKind::Inside);
     }
     let mut picture = frame.shrink(6.0);
     picture.max.y -= NAME_HEIGHT;
@@ -194,60 +200,56 @@ pub(super) fn show_strip(
     thumbnails: &mut Thumbnails,
     commands: &mut Vec<Command>,
 ) {
-    egui::Panel::bottom("filmstrip")
-        .exact_size(STRIP_HEIGHT)
-        .show(ui, |ui| {
-            let side = ui.available_height();
-            let shown_id = ui.scope_id().with("shown");
-            egui::ScrollArea::horizontal()
-                .auto_shrink(false)
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .show_viewport(ui, |ui, viewport| {
-                    ui.set_width(folder.len() as f32 * side);
-                    let origin = ui.min_rect().min;
-                    let place = |index: usize| {
-                        let offset = Vec2::new(index as f32 * side, 0.0);
-                        Rect::from_min_size(origin + offset, Vec2::splat(side))
-                    };
-                    let shown = ui.data(|data| data.get_temp::<Option<usize>>(shown_id));
-                    if let Some(current) = current
-                        && shown != Some(Some(current))
-                    {
-                        ui.scroll_to_rect(place(current), Some(Align::Center));
-                    }
-                    ui.data_mut(|data| data.insert_temp(shown_id, current));
+    let side = ui.available_height();
+    let shown_id = ui.scope_id().with("shown");
+    egui::ScrollArea::horizontal()
+        .auto_shrink(false)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show_viewport(ui, |ui, viewport| {
+            ui.set_width(folder.len() as f32 * side);
+            let origin = ui.min_rect().min;
+            let place = |index: usize| {
+                let offset = Vec2::new(index as f32 * side, 0.0);
+                Rect::from_min_size(origin + offset, Vec2::splat(side))
+            };
+            let shown = ui.data(|data| data.get_temp::<Option<usize>>(shown_id));
+            if let Some(current) = current
+                && shown != Some(Some(current))
+            {
+                ui.scroll_to_rect(place(current), Some(Align::Center));
+            }
+            ui.data_mut(|data| data.insert_temp(shown_id, current));
 
-                    let first = (viewport.left() / side).max(0.0) as usize;
-                    let end = ((viewport.right() / side).ceil() as usize).min(folder.len());
-                    for index in first..end {
-                        let Some(path) = folder.get(index) else {
-                            continue;
-                        };
-                        let rect = place(index);
-                        let response = ui.interact(rect, ui.scope_id().with(index), Sense::click());
-                        show_thumbnail(ui, thumbnails, path, rect.shrink(5.0));
-                        if Some(index) == current || response.hovered() {
-                            let stroke = if Some(index) == current {
-                                egui::Stroke::new(2.0, ui.visuals().selection.stroke.color)
-                            } else {
-                                ui.visuals().widgets.hovered.bg_stroke
-                            };
-                            let kind = egui::StrokeKind::Inside;
-                            ui.painter()
-                                .rect_stroke(rect.shrink(2.0), 5.0, stroke, kind);
-                        }
-                        if response.clicked() {
-                            commands.push(Command::OpenAt(index));
-                        }
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        response.on_hover_text(name);
-                    }
-                });
+            let first = (viewport.left() / side).max(0.0) as usize;
+            let end = ((viewport.right() / side).ceil() as usize).min(folder.len());
+            for index in first..end {
+                let Some(path) = folder.get(index) else {
+                    continue;
+                };
+                let rect = place(index);
+                let response = ui.interact(rect, ui.scope_id().with(index), Sense::click());
+                show_thumbnail(ui, thumbnails, path, rect.shrink(5.0));
+                if Some(index) == current || response.hovered() {
+                    let stroke = if Some(index) == current {
+                        egui::Stroke::new(2.0, style::accent())
+                    } else {
+                        egui::Stroke::new(1.0, style::TEXT_DIM)
+                    };
+                    let kind = egui::StrokeKind::Inside;
+                    ui.painter()
+                        .rect_stroke(rect.shrink(2.0), 5.0, stroke, kind);
+                }
+                if response.clicked() {
+                    commands.push(Command::OpenAt(index));
+                }
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                response.on_hover_text(name);
+            }
         });
 }
 
 fn show_thumbnail(ui: &Ui, thumbnails: &mut Thumbnails, path: &Path, place: Rect) {
-    let color = ui.visuals().weak_text_color();
+    let color = style::TEXT_DIM;
     match thumbnails.get(ui.ctx(), path) {
         Ok(Some((texture, size))) => {
             let scale = (place.width() / size.x)

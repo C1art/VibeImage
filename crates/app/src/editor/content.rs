@@ -12,7 +12,7 @@ use super::{
     color::color_button,
     geometry::area_with_aspect,
     tool::Tool,
-    widgets::{Change, SliderRow, icon_button, row_label},
+    widgets::{Change, SliderRow, icon_choice, row_label},
 };
 use crate::language::tr;
 
@@ -154,10 +154,10 @@ impl Editor {
             let recent = &mut self.settings.recent_colors;
             is_done |= color_button(ui, &mut text.color, recent, tr("Color of the text")).done;
             ui.add_space(4.0);
-            if icon_button(ui, icon::TEXT_B, tr("Bold"), text.bold) {
+            if icon_choice(ui, icon::TEXT_B, tr("Bold"), text.bold) {
                 text.bold = !text.bold;
             }
-            if icon_button(ui, icon::TEXT_ITALIC, tr("Italic"), text.italic) {
+            if icon_choice(ui, icon::TEXT_ITALIC, tr("Italic"), text.italic) {
                 text.italic = !text.italic;
             }
             for (alignment, icon, hint) in [
@@ -165,7 +165,7 @@ impl Editor {
                 (Alignment::Center, icon::TEXT_ALIGN_CENTER, tr("Center")),
                 (Alignment::Right, icon::TEXT_ALIGN_RIGHT, tr("Align right")),
             ] {
-                if icon_button(ui, icon, hint, text.alignment == alignment) {
+                if icon_choice(ui, icon, hint, text.alignment == alignment) {
                     text.alignment = alignment;
                 }
             }
@@ -242,7 +242,7 @@ impl Editor {
             change = change.or(color_button(ui, &mut shape.color, recent, hint));
             if !is_line {
                 let mut is_filled = shape.stroke_width.is_none();
-                if ui.checkbox(&mut is_filled, tr("Filled")).changed() {
+                if style::toggle(ui, &mut is_filled, tr("Filled")).changed() {
                     shape.stroke_width = (!is_filled).then_some(self.settings.shape_stroke);
                 }
             }

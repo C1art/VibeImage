@@ -46,11 +46,7 @@ impl App {
             self.waiting_project = Some(source);
             return;
         };
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(Editor::has_unsaved_changes)
-        {
+        if self.has_unsaved_changes() {
             self.notify(tr("Save or close the current project first").into());
             return;
         }
@@ -97,6 +93,7 @@ impl App {
         let Some(editor) = &self.editor else { return };
         match action {
             EditorAction::Close(close) => self.close_editor(close),
+            EditorAction::Run(command) => self.run(command),
             EditorAction::AddImages => self.loader.run_file_job(files::pick),
             EditorAction::Paste => self.loader.run_file_job(|| Some(files::paste())),
             EditorAction::Copy(document) => self
@@ -125,13 +122,13 @@ impl App {
     pub(super) fn close_editor(&mut self, close: Close) {
         if let Some(editor) = self.editor.take() {
             let settings = editor.settings_to_save();
-            if settings != self.library.settings.editor {
-                // Known right away, in case the editor is opened again.
-                self.library.settings.editor = settings.clone();
-                self.change_library(move |library| library.settings.editor = settings);
-            }
+            self.change_settings(|current| current.editor = settings);
         }
-        self.quitting = close == Close::App;
+        match close {
+            Close::Editor => {}
+            Close::App => self.quitting = true,
+            Close::Open(path) => self.open(path),
+        }
         self.update_title();
         self.request_redraw();
     }

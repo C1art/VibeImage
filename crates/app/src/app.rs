@@ -1,7 +1,9 @@
 mod browsing;
 mod editing;
 mod file_actions;
+mod input;
 mod updating;
+mod window;
 
 use std::{
     collections::HashMap,
@@ -12,19 +14,19 @@ use std::{
 };
 
 use codec::{CodecError, MetadataEntry};
-use library::{Library, ThemeChoice, WheelAction};
+use library::Library;
 use pixels::Rgba8;
 use render::{Checkerboard, ImageView, Sampling};
+use style::{ColorTheme, Message};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy},
     keyboard::ModifiersState,
-    window::{CursorIcon, Fullscreen, Theme, Window, WindowId},
+    window::{Fullscreen, Theme, Window, WindowId},
 };
 
-use crate::language::{key, tr};
 use crate::tf;
 use crate::{
     command::Command,
@@ -32,25 +34,24 @@ use crate::{
     files,
     folder::Folder,
     gpu::{Gpu, GpuError, WindowSurface},
-    language,
     loader::{AppEvent, LoadedImage, Loader},
     platform,
     player::Player,
+    single_instance::Listener,
     thumbnails::Thumbnails,
-    ui::{self, BAR_HEIGHT, Dialog, Gallery, ImageStatus, Interface, STRIP_HEIGHT, Status},
-    view::{Placement, Point, View},
+    ui::{self, Controls, Dialog, Gallery, ImageStatus, Interface, Status, Windows},
+    view::{Placement, View},
 };
 
 use browsing::Conversion;
+use input::Pointer;
 use updating::UpdateState;
+use window::WindowState;
 
 const ZOOM_STEP: f32 = 1.25;
-const NOTICE_DURATION: Duration = Duration::from_secs(3);
 const FRAME_RETRY: Duration = Duration::from_millis(250);
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// From here on, single pixels are worth seeing as squares.
 const SHARP_FROM_SCALE: f32 = 2.0;
-const WELCOME: &str = key("Drop an image here, or press Ctrl+O to open one");
 /// Makes the app report its startup time and quit; used by the startup benchmark.
 pub const BENCHMARK_VARIABLE: &str = "VIBEIMAGE_STARTUP_BENCHMARK";
 
@@ -73,15 +74,6 @@ enum Preloaded {
     Ready(LoadedImage),
 }
 
-#[derive(Default)]
-struct Pointer {
-    position: Point,
-    dragging: bool,
-    /// Scrolling that wasn't enough for a whole step yet; touchpads report tiny ones.
-    scrolled: f32,
-    last_click: Option<(Instant, Point)>,
-}
-
 pub struct App {
     started: Instant,
     benchmark: bool,
@@ -102,9 +94,12 @@ pub struct App {
     /// When the next image follows, while a slideshow runs.
     slideshow: Option<Instant>,
     conversion: Option<Conversion>,
-    message: Option<String>,
-    /// Short-lived feedback, and when it disappears.
-    notice: Option<(String, Instant)>,
+    /// Why the requested image can't be shown.
+    error: Option<String>,
+    /// Short-lived feedback.
+    message: Option<Message>,
+    settings_open: bool,
+    shortcuts_open: bool,
     dialog: Option<Dialog>,
     editor: Option<Editor>,
     /// Tells editors apart, as results can arrive after theirs was closed.
@@ -116,6 +111,14 @@ pub struct App {
     update: UpdateState,
     proxy: EventLoopProxy<AppEvent>,
     library: Library,
+    is_library_loaded: bool,
+    /// Library changes that haven't been written yet. What is read before that is outdated.
+    pending_changes: usize,
+    window_state: WindowState,
+    /// The color that the icon of the window has.
+    icon: ColorTheme,
+    /// Only while files should open in this window.
+    listener: Option<Listener>,
     show_info: bool,
     pointer: Pointer,
     modifiers: ModifiersState,
@@ -148,7 +151,10 @@ impl App {
             gpu: None,
             surface: None,
             interface: None,
-            message: path.is_none().then(|| WELCOME.to_owned()),
+            error: None,
+            message: None,
+            settings_open: false,
+            shortcuts_open: false,
             requested: path,
             shown: None,
             preloaded: HashMap::new(),
@@ -157,7 +163,6 @@ impl App {
             gallery: None,
             slideshow: None,
             conversion: None,
-            notice: None,
             dialog: None,
             editor: None,
             editor_session: 0,
@@ -166,6 +171,11 @@ impl App {
             update: UpdateState::default(),
             proxy,
             library: Library::default(),
+            is_library_loaded: false,
+            pending_changes: 0,
+            window_state: WindowState::default(),
+            icon: ColorTheme::Purple,
+            listener: None,
             show_info: false,
             pointer: Pointer::default(),
             modifiers: ModifiersState::empty(),
@@ -176,6 +186,7 @@ impl App {
 
     /// Hides the window and completes whatever is still being written.
     pub fn finish(mut self) -> Result<(), GpuError> {
+        self.save_window();
         self.interface = None;
         self.editor = None;
         self.surface = None;
@@ -212,7 +223,7 @@ impl App {
             self.loader.list_folder(&path);
         }
         let replaced = self.shown.replace(Shown {
-            view: View::new(image.gpu.size(), self.viewport()),
+            view: View::new(image.gpu.size(), self.image_area().1),
             details: image.metadata.entries(),
             image,
             is_file,
@@ -221,9 +232,9 @@ impl App {
         self.update_title();
         if is_file
             && !self.benchmark
-            && let Some(shown) = &self.shown
+            && let Some(path) = self.shown.as_ref().map(|shown| shown.path.clone())
         {
-            self.remember(&shown.path);
+            self.remember(&path);
         }
         if let Some(replaced) = replaced.filter(|replaced| replaced.is_file)
             && !self.is_shown(&replaced.path)
@@ -231,7 +242,7 @@ impl App {
             self.preloaded
                 .insert(replaced.path, Preloaded::Ready(replaced.image));
         }
-        self.message = None;
+        self.error = None;
         self.preload_neighbors();
         self.request_redraw();
     }
@@ -246,43 +257,49 @@ impl App {
             window.set_title(&format!("{} - VibeImage", editor.name));
             return;
         }
-        match self.shown.as_ref().and_then(|shown| shown.path.file_name()) {
+        let shown = self.shown.as_ref().map(|shown| shown.path.as_path());
+        // Also for files that can't be shown.
+        match shown
+            .or(self.requested.as_deref())
+            .and_then(Path::file_name)
+        {
             Some(name) => window.set_title(&format!("{} - VibeImage", name.to_string_lossy())),
             None => window.set_title("VibeImage"),
         }
     }
 
-    fn is_dark(&self) -> bool {
-        match self.library.settings.theme {
-            ThemeChoice::Dark => true,
-            ThemeChoice::Light => false,
-            ThemeChoice::System => {
-                self.window.as_ref().and_then(|window| window.theme()) != Some(Theme::Light)
-            }
-        }
-    }
-
-    fn apply_settings(&self) {
-        language::set(self.library.settings.language);
-        self.apply_theme();
-    }
-
-    fn apply_theme(&self) {
-        let theme = match self.library.settings.theme {
-            ThemeChoice::System => None,
-            ThemeChoice::Light => Some(Theme::Light),
-            ThemeChoice::Dark => Some(Theme::Dark),
-        };
-        if let Some(window) = &self.window {
-            window.set_theme(theme);
-        }
-        if let Some(interface) = &self.interface {
-            interface.set_dark(self.is_dark());
-        }
-    }
-
     fn notify(&mut self, text: String) {
-        self.notice = Some((text, Instant::now() + NOTICE_DURATION));
+        self.message = Some(Message::new(text));
+    }
+
+    /// Without its place in the bar, a changed zoom has to be shown in another way.
+    fn tell_zoom(&mut self) {
+        if let (Controls::Floating { .. }, Some(shown)) = (self.controls(), &self.shown) {
+            self.notify(format!("{:.0}%", shown.view.scale() * 100.0));
+        }
+    }
+
+    /// Goes back to the welcome screen.
+    fn close_file(&mut self) {
+        self.requested = None;
+        self.shown = None;
+        self.error = None;
+        self.gallery = None;
+        self.slideshow = None;
+        self.folder = Folder::default();
+        self.preloaded.clear();
+        self.pointer.dragging = false;
+        self.set_fullscreen(false);
+        self.update_title();
+    }
+
+    fn shows_welcome(&self) -> bool {
+        let has_nothing = match &self.error {
+            // The other images are still there to look at.
+            Some(_) => self.folder.len() <= 1,
+            None => self.requested.is_none(),
+        };
+        self.shown.is_none() && self.gallery.is_none() && has_nothing
     }
 
     fn preload_neighbors(&mut self) {
@@ -335,10 +352,19 @@ impl App {
                     player.toggle_paused();
                 }
             }
-            _ if self.run_file_command(command) || self.run_browsing_command(command) => {}
+            Command::CloseFile => self.close_file(),
+            Command::ToggleSettings => self.settings_open = !self.settings_open,
+            Command::ToggleShortcuts => self.shortcuts_open = !self.shortcuts_open,
+            _ if self.run_file_command(command)
+                || self.run_browsing_command(command)
+                || self.run_update_command(command) => {}
             _ => {
                 if let Some(Shown { view, .. }) = &mut self.shown {
+                    let before = view.scale();
                     change_view(view, command);
+                    if view.scale() != before {
+                        self.tell_zoom();
+                    }
                 }
             }
         }
@@ -363,36 +389,18 @@ impl App {
         }
     }
 
-    /// The part of the window that belongs to the image.
-    fn viewport(&self) -> [f32; 2] {
-        let Some(window) = &self.window else {
-            return [1.0, 1.0];
-        };
-        let size = window.inner_size();
-        let bar = if self.is_fullscreen() {
-            0.0
-        } else {
-            let strip = if self.library.settings.filmstrip {
-                STRIP_HEIGHT
-            } else {
-                0.0
-            };
-            ((BAR_HEIGHT + strip) * window.scale_factor() as f32).round()
-        };
-        [
-            (size.width as f32).max(1.0),
-            (size.height as f32 - bar).max(1.0),
-        ]
-    }
-
     fn update_viewport(&mut self) {
-        let viewport = self.viewport();
+        let (_, viewport) = self.image_area();
         if let Some(shown) = &mut self.shown {
             shown.view.set_viewport(viewport);
         }
     }
 
     fn draw(&mut self, event_loop: &ActiveEventLoop) {
+        // Events that were already waiting still arrive after the app was asked to quit.
+        if event_loop.exiting() {
+            return;
+        }
         self.update_viewport();
         let (Some(window), Some(gpu)) = (self.window.clone(), self.gpu.clone()) else {
             return;
@@ -410,8 +418,7 @@ impl App {
             event_loop.exit();
             return;
         }
-        let dark = self.is_dark();
-
+        let (corner, _) = self.image_area();
         let Some(surface) = &mut self.surface else {
             return;
         };
@@ -434,13 +441,18 @@ impl App {
             None => self
                 .shown
                 .as_ref()
-                .map(|shown| (&shown.image.gpu, shown.view.placement(), shown.view.scale()))
+                .map(|shown| {
+                    let mut placement = shown.view.placement();
+                    placement.origin[0] += corner[0];
+                    placement.origin[1] += corner[1];
+                    (&shown.image.gpu, placement, shown.view.scale())
+                })
                 .into_iter()
                 .collect(),
         };
         for &(image, placement, scale) in &images {
             let scale_factor = window.scale_factor() as f32;
-            let view = image_view(placement, scale, size, scale_factor, dark);
+            let view = image_view(placement, scale, size, scale_factor);
             gpu.renderer.set_view(image, &view);
         }
 
@@ -458,7 +470,7 @@ impl App {
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(background(dark)),
+                            load: wgpu::LoadOp::Clear(background()),
                             store: wgpu::StoreOp::Store,
                         },
                     })],
@@ -486,170 +498,106 @@ impl App {
     }
 
     fn after_first_frame(&mut self, event_loop: &ActiveEventLoop, gpu: &Gpu, window: &Window) {
-        window.set_visible(true);
+        self.show_window();
         if self.benchmark {
             println!("{}", self.started.elapsed().as_micros());
             event_loop.exit();
             return;
         }
         self.interface = Some(Interface::new(gpu, window));
+        self.on_window_moved();
         self.apply_settings();
         window.request_redraw();
     }
 
     fn update_interface(&mut self, gpu: &Gpu, window: &Arc<Window>) -> Vec<Command> {
-        let show_bar = !self.is_fullscreen();
-        self.notice.take_if(|(_, end)| *end <= Instant::now());
+        self.message.take_if(|message| message.is_over());
+        let status = Status {
+            image: self.shown.as_ref().map(|shown| ImageStatus {
+                path: &shown.path,
+                size: shown.image.gpu.size(),
+                format: shown.image.format,
+                file_size: shown.image.file_size,
+                details: &shown.details,
+                place: self
+                    .folder
+                    .position(&shown.path)
+                    .map(|position| (position + 1, self.folder.len())),
+                zoom: shown.view.scale(),
+                is_fit: shown.view.is_fit(),
+                is_file: shown.is_file,
+                is_reoriented: shown.view.is_reoriented(),
+                paused: shown.image.player.as_ref().and_then(Player::paused),
+            }),
+            name: self
+                .shown
+                .as_ref()
+                .map(|shown| shown.path.as_path())
+                .or(self.requested.as_deref())
+                .and_then(Path::file_name)
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+            is_welcome: self.shows_welcome(),
+            error: self.error.as_deref(),
+            recent: &self.library.recent,
+            accent: self.library.settings.accent,
+            show_info: self.show_info,
+            controls: self.controls(),
+            is_fullscreen: self.is_fullscreen(),
+            folder: &self.folder,
+            has_strip: self.has_strip(),
+            conversion: self.conversion.as_ref().map(Conversion::state),
+        };
         let Some(interface) = &mut self.interface else {
             return Vec::new();
         };
-        if let Some(editor) = &mut self.editor {
-            let notice = self.notice.as_ref().map(|(text, _)| text.as_str());
-            let mut actions = Vec::new();
-            let repaint_after = interface.update(gpu, window, |ui| {
-                actions.extend(editor.show(ui, notice));
-            });
-            self.interface_wake = Instant::now().checked_add(repaint_after);
-            for action in actions {
-                self.run_editor_action(action);
-            }
-            return Vec::new();
-        }
-        let image = self.shown.as_ref().map(|shown| ImageStatus {
-            path: &shown.path,
-            size: shown.image.gpu.size(),
-            format: shown.image.format,
-            file_size: shown.image.file_size,
-            details: &shown.details,
-            place: self
-                .folder
-                .position(&shown.path)
-                .map(|position| (position + 1, self.folder.len())),
-            zoom: shown.view.scale(),
-            is_fit: shown.view.is_fit(),
-            is_file: shown.is_file,
-            is_reoriented: shown.view.is_reoriented(),
-            paused: shown.image.player.as_ref().and_then(Player::paused),
-        });
-        let status = Status {
-            image,
-            message: self.message.as_deref().map(|message| {
-                // Set before the language is known.
-                if message == WELCOME {
-                    tr(WELCOME)
-                } else {
-                    message
-                }
-            }),
-            notice: self.notice.as_ref().map(|(text, _)| text.as_str()),
-            recent: &self.library.recent,
-            show_info: self.show_info,
-            show_bar,
-            update: self.update.available(),
-            folder: &self.folder,
-            show_strip: self.library.settings.filmstrip && show_bar,
-            conversion: self.conversion.as_ref().map(Conversion::state),
+        let mut settings = self.library.settings.clone();
+        let mut windows = Windows {
+            settings: self.settings_open.then_some(&mut settings),
+            check: self.update.check(),
+            shows_shortcuts: self.shortcuts_open,
+            in_editor: self.editor.is_some(),
+            update: self.update.card(),
+            message: self.message.as_ref(),
         };
-        let mut commands = Vec::new();
+        let (mut commands, mut actions) = (Vec::new(), Vec::new());
         let repaint_after = interface.update(gpu, window, |ui| {
-            ui::show(
-                ui,
-                &status,
-                self.dialog.as_mut(),
-                self.gallery.as_mut(),
-                &mut self.thumbnails,
-                &mut commands,
-            );
+            let picture = match &mut self.editor {
+                Some(editor) => {
+                    actions.extend(editor.show(ui));
+                    editor.canvas_rect()
+                }
+                None => ui::show(
+                    ui,
+                    &status,
+                    self.dialog.as_mut(),
+                    self.gallery.as_mut(),
+                    &mut self.thumbnails,
+                    &mut commands,
+                ),
+            };
+            windows.show(ui, picture, &mut commands);
         });
         self.thumbnails.finish_frame();
         self.interface_wake = Instant::now().checked_add(repaint_after);
+        self.change_settings(|current| *current = settings);
+        for action in actions {
+            self.run_editor_action(action);
+        }
         commands
     }
 
     /// There is something to show, or nothing that is worth waiting for.
     fn is_ready_to_appear(&self) -> bool {
         self.surface.is_some()
-            && (self.shown.is_some() || self.message.is_some() || self.gallery.is_some())
+            && (self.shown.is_some()
+                || self.error.is_some()
+                || self.gallery.is_some()
+                || self.requested.is_none())
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: GpuError) {
         self.failure = Some(error);
         event_loop.exit();
-    }
-
-    fn on_mouse_button(&mut self, state: ElementState, button: MouseButton) {
-        match (button, state) {
-            (MouseButton::Left, ElementState::Pressed) => {
-                let now = Instant::now();
-                let position = self.pointer.position;
-                let is_double = self.pointer.last_click.is_some_and(|(time, place)| {
-                    now - time < DOUBLE_CLICK
-                        && (0..2).all(|axis| (place[axis] - position[axis]).abs() < 6.0)
-                });
-                self.pointer.dragging = !is_double;
-                self.pointer.last_click = (!is_double).then_some((now, position));
-                if is_double && let Some(shown) = &mut self.shown {
-                    shown.view.toggle_actual_size(position);
-                    self.request_redraw();
-                }
-            }
-            (MouseButton::Left, ElementState::Released) => self.pointer.dragging = false,
-            (MouseButton::Back, ElementState::Pressed) => self.browse(-1),
-            (MouseButton::Forward, ElementState::Pressed) => self.browse(1),
-            _ => {}
-        }
-        self.update_cursor();
-    }
-
-    fn on_cursor_moved(&mut self, position: Point) {
-        let previous = self.pointer.position;
-        self.pointer.position = position;
-        if self.pointer.dragging
-            && let Some(shown) = &mut self.shown
-        {
-            shown
-                .view
-                .pan([position[0] - previous[0], position[1] - previous[1]]);
-            self.request_redraw();
-        }
-    }
-
-    fn on_scroll(&mut self, delta: MouseScrollDelta) {
-        let steps = match delta {
-            MouseScrollDelta::LineDelta(_, y) => y,
-            MouseScrollDelta::PixelDelta(delta) => delta.y as f32 / 60.0,
-        };
-        let browses =
-            (self.library.settings.wheel == WheelAction::Browse) != self.modifiers.control_key();
-        if browses {
-            let scrolled = &mut self.pointer.scrolled;
-            if *scrolled * steps < 0.0 {
-                *scrolled = 0.0;
-            }
-            *scrolled += steps;
-            if scrolled.abs() >= 1.0 {
-                let step = if *scrolled > 0.0 { -1 } else { 1 };
-                *scrolled = 0.0;
-                self.browse(step);
-            }
-        } else if let Some(shown) = &mut self.shown {
-            shown
-                .view
-                .zoom_by(ZOOM_STEP.powf(steps), self.pointer.position);
-            self.request_redraw();
-        }
-    }
-
-    fn update_cursor(&self) {
-        if let Some(window) = &self.window {
-            let grabbing =
-                self.pointer.dragging && self.shown.as_ref().is_some_and(|s| s.view.can_pan());
-            window.set_cursor(if grabbing {
-                CursorIcon::Grabbing
-            } else {
-                CursorIcon::Default
-            });
-        }
     }
 }
 
@@ -663,11 +611,13 @@ impl ApplicationHandler<AppEvent> for App {
             .with_title("VibeImage")
             .with_inner_size(LogicalSize::new(1200.0, 800.0))
             .with_min_inner_size(LogicalSize::new(640.0, 400.0))
+            .with_theme(Some(Theme::Dark))
             .with_visible(false);
-        match event_loop.create_window(platform::with_icon(attributes)) {
+        match event_loop.create_window(platform::with_icon(attributes, self.icon)) {
             Ok(window) => {
                 platform::set_dialog_owner(&window);
                 self.window = Some(Arc::new(window));
+                self.restore_window();
             }
             Err(error) => self.fail(event_loop, GpuError::Surface(error.to_string())),
         }
@@ -701,12 +651,13 @@ impl ApplicationHandler<AppEvent> for App {
                                 self.forget_recent(&path);
                             }
                             let name = path.file_name().unwrap_or_default().to_string_lossy();
-                            self.message = Some(tf!(
+                            self.error = Some(tf!(
                                 "Can't open {name}: {error}",
                                 name = name,
                                 error = error
                             ));
                             self.shown = None;
+                            self.update_title();
                             if self.folder.position(&path).is_none() {
                                 self.loader.list_folder(&path);
                             }
@@ -738,6 +689,7 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Thumbnail(thumbnail) => self.thumbnails.on_loaded(thumbnail),
             AppEvent::Converted(progress) => self.on_converted(progress),
             AppEvent::FileTask(result) => self.on_file_result(result),
+            AppEvent::HandedOver(path) => self.on_handed_over(path),
             AppEvent::FolderListed { path, folder } => {
                 if self.requested.as_ref() == Some(&path) {
                     self.folder = folder;
@@ -760,8 +712,11 @@ impl ApplicationHandler<AppEvent> for App {
         let Some(window) = self.window.clone() else {
             return;
         };
+        let keeps_key = matches!(&event, WindowEvent::KeyboardInput { event, .. }
+            if self.keeps_key(event));
         if let Some(interface) = &mut self.interface
             && !matches!(event, WindowEvent::RedrawRequested)
+            && !keeps_key
             && interface.on_window_event(&window, &event).repaint
         {
             window.request_redraw();
@@ -770,10 +725,6 @@ impl ApplicationHandler<AppEvent> for App {
             .interface
             .as_ref()
             .is_some_and(Interface::wants_pointer);
-        let interface_has_keyboard = self
-            .interface
-            .as_ref()
-            .is_some_and(Interface::wants_keyboard);
 
         match event {
             WindowEvent::CloseRequested => match &mut self.editor {
@@ -786,31 +737,18 @@ impl ApplicationHandler<AppEvent> for App {
                 None => event_loop.exit(),
             },
             WindowEvent::RedrawRequested => self.draw(event_loop),
+            WindowEvent::Moved(_) => self.on_window_moved(),
             WindowEvent::Resized(size) => {
+                self.on_window_moved();
                 if let (Some(surface), Some(gpu)) = (&mut self.surface, &self.gpu) {
                     surface.resize(gpu, size);
                 }
                 self.request_redraw();
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
-            WindowEvent::ThemeChanged(_) => self.apply_theme(),
             WindowEvent::DroppedFile(path) => self.open_or_add(path),
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state.is_pressed()
-                    && !interface_has_keyboard
-                    // The viewer's dialogs wait until the editor is closed.
-                    && (self.dialog.is_none() || self.editor.is_some()) =>
-            {
-                if let Some(editor) = &mut self.editor {
-                    if let Some(action) = editor.on_key(&event, self.modifiers) {
-                        self.run_editor_action(action);
-                    }
-                    self.request_redraw();
-                } else if self.gallery.is_some() {
-                    self.on_gallery_key(&event);
-                } else if let Some(command) = Command::from_key(&event, self.modifiers) {
-                    self.run(command);
-                }
+            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+                self.on_key(&event);
             }
             // The editor and the gallery get their pointer input through the interface.
             _ if self.editor.is_some() || self.gallery.is_some() => {}
@@ -835,9 +773,9 @@ impl ApplicationHandler<AppEvent> for App {
             .as_ref()
             .filter(|_| self.editor.is_none() && self.gallery.is_none())
             .and_then(|shown| shown.image.player.as_ref()?.next_wake());
-        let notice = self.notice.as_ref().map(|(_, end)| *end);
+        self.track_window();
         self.advance_slideshow();
-        let wake = [animation, self.interface_wake, notice, self.slideshow]
+        let wake = [animation, self.interface_wake, self.slideshow]
             .into_iter()
             .flatten()
             .min();
@@ -873,10 +811,8 @@ fn image_view(
     scale: f32,
     target_size: [f32; 2],
     scale_factor: f32,
-    dark: bool,
 ) -> ImageView {
     let gray = |value| Rgba8([value, value, value, 255]);
-    let (light_cell, dark_cell) = if dark { (52, 40) } else { (255, 229) };
     ImageView {
         axis_x: placement.axis_x,
         axis_y: placement.axis_y,
@@ -889,18 +825,15 @@ fn image_view(
         },
         checkerboard: Checkerboard {
             cell: 8.0 * scale_factor,
-            light: gray(light_cell),
-            dark: gray(dark_cell),
+            light: gray(42),
+            dark: gray(30),
         },
     }
 }
 
-fn background(dark: bool) -> wgpu::Color {
-    let level = if dark { 0.085 } else { 0.94 };
-    wgpu::Color {
-        r: level,
-        g: level,
-        b: level,
-        a: 1.0,
-    }
+fn background() -> wgpu::Color {
+    let [r, g, b, a] = style::BACKGROUND
+        .to_array()
+        .map(|value| f64::from(value) / 255.0);
+    wgpu::Color { r, g, b, a }
 }

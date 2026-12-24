@@ -111,6 +111,7 @@ impl Editor {
             decimals: 2,
             suffix: "",
             logarithmic: None,
+            neutral: default,
         };
         let hint = tr("Everything darker than this becomes black");
         let black = row(tr("Black"), hint, 0.0, 0.95, 0.0).show(ui, &mut levels.black);
@@ -131,11 +132,13 @@ impl Editor {
         }
         self.apply(change, id, "levels", |layer| layer.levels = levels);
 
-        ui.horizontal(|ui| {
-            for (channel, name, _) in Channel::ALL {
-                ui.selectable_value(&mut self.curve_channel, channel, tr(name));
-            }
-        });
+        let names = Channel::ALL.map(|(_, name, _)| tr(name));
+        let picked = Channel::ALL
+            .iter()
+            .position(|(channel, ..)| *channel == self.curve_channel);
+        if let Some(index) = style::chips(ui, &names, picked) {
+            self.curve_channel = Channel::ALL[index].0;
+        }
         self.show_curve(ui, layer);
         let is_neutral = levels == Levels::default() && layer.curves == Curves::default();
         ui.horizontal(|ui| {

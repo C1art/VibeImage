@@ -41,7 +41,10 @@ pub enum FileResult {
     },
     Pasted(PixelBuffer),
     PasteReady(Box<LoadedImage>),
+    LibraryLoaded(Library),
+    /// A change was saved.
     LibraryChanged(Library),
+    LibraryNotSaved(String),
     EditorReady(Box<EditorSource>),
     /// An image to add to the open editor.
     LayerReady {
@@ -60,7 +63,14 @@ pub enum FileResult {
         ids: Vec<LayerId>,
         image: Arc<PixelBuffer>,
     },
-    UpdateFound(Update),
+    UpdateChecked {
+        /// By the user, instead of at the start.
+        is_asked: bool,
+        result: Result<Option<Update>, String>,
+    },
+    /// How many bytes have arrived.
+    UpdateProgress(u64),
+    UpdateCancelled,
     UpdateDownloaded(PathBuf),
     UpdateFailed(String),
     /// Something worth telling the user.
@@ -70,7 +80,7 @@ pub enum FileResult {
 pub fn load_library() -> FileResult {
     // A damaged or missing library shouldn't bother anyone who just wants to see an image.
     let library = library::data_folder().and_then(|folder| Library::load(&folder));
-    FileResult::LibraryChanged(library.unwrap_or_default())
+    FileResult::LibraryLoaded(library.unwrap_or_default())
 }
 
 /// Changes the stored library, keeping what other windows have saved in the meantime.
@@ -84,7 +94,7 @@ pub fn update_library(change: impl FnOnce(&mut Library)) -> FileResult {
     };
     match update() {
         Ok(library) => FileResult::LibraryChanged(library),
-        Err(error) => FileResult::Notice(tf!("Can't save the settings: {error}", error = error)),
+        Err(error) => FileResult::LibraryNotSaved(error.to_string()),
     }
 }
 
@@ -159,6 +169,12 @@ pub fn show_in_folder(path: &Path) -> Option<FileResult> {
     platform::show_in_folder(path)
         .err()
         .map(|reason| FileResult::Notice(tf!("Can't show the file: {reason}", reason = reason)))
+}
+
+pub fn open_url(url: &str) -> Option<FileResult> {
+    platform::open_url(url)
+        .err()
+        .map(|reason| FileResult::Notice(tf!("Can't open the link: {reason}", reason = reason)))
 }
 
 pub fn copy_image(path: &Path, change: Reorientation) -> FileResult {

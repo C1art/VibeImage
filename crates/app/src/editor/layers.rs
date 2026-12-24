@@ -7,9 +7,10 @@ use egui_phosphor::regular as icon;
 use super::{
     Editor, EditorAction,
     background::has_background,
-    widgets::{enabled_icon_button, icon_button, menu_entry},
+    widgets::{enabled_icon_button, icon_button},
 };
 use crate::language::tr;
+use crate::ui::parts::menu_entry;
 
 const ROW_HEIGHT: f32 = 40.0;
 const ROW_SPACING: f32 = 2.0;
@@ -39,10 +40,10 @@ impl Editor {
         let top = self.document().layers().len().saturating_sub(1);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if icon_button(ui, icon::IMAGE, tr("Add an image (Ctrl+O)"), false) {
+            if icon_button(ui, icon::IMAGE, tr("Add an image (Ctrl+O)")) {
                 actions.push(EditorAction::AddImages);
             }
-            if icon_button(ui, icon::PLUS, tr("New empty layer (Ctrl+Shift+N)"), false) {
+            if icon_button(ui, icon::PLUS, tr("New empty layer (Ctrl+Shift+N)")) {
                 self.add_paint_layer();
             }
             let is_selected = index.is_some();
@@ -92,7 +93,7 @@ impl Editor {
         // The line shows between which layers it would go.
         let goes_down = before.is_some_and(|before| target < before);
         let y = top + (row + usize::from(goes_down)) as f32 * row_step - ROW_SPACING / 2.0;
-        let color = ui.visuals().selection.stroke.color;
+        let color = style::accent();
         let line = ui.min_rect().x_range();
         ui.painter().hline(line, y, (2.5, color));
     }
@@ -108,9 +109,13 @@ impl Editor {
         let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let is_selected = self.selected == Some(id);
-        let visuals = ui.style().interact_selectable(&response, is_selected);
-        if is_selected || response.hovered() {
-            ui.painter().rect_filled(rect, 4.0, visuals.weak_bg_fill);
+        if is_selected {
+            let stroke = egui::Stroke::new(1.0, style::accent());
+            let fill = style::accent().gamma_multiply(0.25);
+            ui.painter()
+                .rect(rect, 8.0, fill, stroke, egui::StrokeKind::Inside);
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, 8.0, style::HOVER);
         }
         if response.clicked() || response.secondary_clicked() || response.drag_started() {
             self.select_layer(Some(id));
@@ -136,7 +141,7 @@ impl Editor {
             self.edit_layer(id, |layer| layer.visible = !layer.visible);
         }
         self.show_thumbnail(&mut row, layer);
-        self.show_name(&mut row, layer, visuals.text_color());
+        self.show_name(&mut row, layer);
         (response.dragged() || response.drag_stopped())
             .then(|| response.interact_pointer_pos())
             .flatten()
@@ -176,7 +181,7 @@ impl Editor {
         }
     }
 
-    fn show_name(&mut self, row: &mut Ui, layer: &Layer, color: Color32) {
+    fn show_name(&mut self, row: &mut Ui, layer: &Layer) {
         let id = layer.id();
         let is_renamed = |(renamed, _): &&mut (_, String)| *renamed == id;
         let Some((_, name)) = self.renaming.as_mut().filter(is_renamed) else {
@@ -187,9 +192,9 @@ impl Editor {
                     row.label(symbol).on_hover_text(tr("Has a mask"));
                 }
                 let name = RichText::new(&layer.name).color(if layer.visible {
-                    color
+                    style::TEXT
                 } else {
-                    Color32::GRAY
+                    style::TEXT_DIM
                 });
                 row.with_layout(Layout::left_to_right(Align::Center), |row| {
                     row.add(egui::Label::new(name).truncate().selectable(false));

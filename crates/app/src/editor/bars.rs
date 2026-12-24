@@ -1,9 +1,13 @@
 //! The bars around the canvas: actions, tools and the options of the current tool.
 
 use document::{FlipAxis, ShapeKind};
-use egui::{Align as UiAlign, Align2, Layout, Ui, Vec2};
+use egui::{
+    Align as UiAlign, Label, Layout, Margin, Panel, Popup, RichText, ScrollArea, Ui,
+    scroll_area::ScrollBarVisibility,
+};
 use egui_phosphor::regular as icon;
 use pixels::QuarterTurn;
+use style::Kind;
 
 use super::{
     Close, Editor, EditorAction,
@@ -14,79 +18,86 @@ use super::{
     geometry::area_with_aspect,
     keys::ZOOM_STEP,
     tool::{ASPECTS, MAX_BRUSH, Selector, Tool},
-    widgets::{SliderRow, enabled_icon_button, icon_button, menu_entry, size_text},
+    widgets::{SliderRow, enabled_icon_button, icon_button, icon_choice, size_text},
 };
 use crate::language::tr;
+use crate::{command::Command, ui::parts::menu_entry};
+
+const HEADER_HEIGHT: f32 = 48.0;
+const OPTIONS_HEIGHT: f32 = 44.0;
+const ACTIONS_HEIGHT: f32 = 52.0;
 
 impl Editor {
-    pub fn show(&mut self, ui: &mut Ui, notice: Option<&str>) -> Vec<EditorAction> {
+    pub fn show(&mut self, ui: &mut Ui) -> Vec<EditorAction> {
         let mut actions = Vec::new();
-        egui::Panel::top("editor bar")
-            .exact_size(44.0)
+        let in_row = |ui: &mut Ui, content: &mut dyn FnMut(&mut Ui)| {
+            ui.with_layout(Layout::left_to_right(UiAlign::Center), content);
+        };
+        Panel::top("editor header")
+            .exact_size(HEADER_HEIGHT)
+            .frame(style::bar_frame())
             .show(ui, |ui| {
-                ui.with_layout(Layout::left_to_right(UiAlign::Center), |ui| {
-                    self.show_top_bar(ui, &mut actions);
-                });
+                in_row(ui, &mut |ui| self.show_header(ui, &mut actions))
             });
-        egui::Panel::top("tool options")
-            .exact_size(40.0)
+        Panel::bottom("editor actions")
+            .exact_size(ACTIONS_HEIGHT)
+            .frame(style::bar_frame())
+            .show(ui, |ui| {
+                in_row(ui, &mut |ui| self.show_actions(ui, &mut actions));
+            });
+        let width = (ui.available_width() * 0.27).clamp(280.0, 340.0);
+        Panel::right("inspector")
+            .exact_size(width)
+            .resizable(false)
+            .frame(style::bar_frame().inner_margin(Margin::symmetric(14, 12)))
+            .show(ui, |ui| self.show_inspector(ui, &mut actions));
+        Panel::top("tool options")
+            .exact_size(OPTIONS_HEIGHT)
+            .frame(style::bar_frame())
             .show(ui, |ui| {
                 // Long rows of options can be scrolled in narrow windows.
-                egui::ScrollArea::horizontal()
-                    .scroll_bar_visibility(
-                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
-                    )
+                ScrollArea::horizontal()
+                    .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
                     .show(ui, |ui| {
-                        ui.with_layout(Layout::left_to_right(UiAlign::Center), |ui| {
-                            ui.set_min_height(38.0);
+                        in_row(ui, &mut |ui| {
+                            ui.set_min_height(OPTIONS_HEIGHT - 2.0);
                             self.show_tool_options(ui);
                         });
                     });
             });
-        egui::Panel::left("tools")
-            .exact_size(48.0)
+        Panel::left("tools")
+            .exact_size(52.0)
             .resizable(false)
+            .frame(style::bar_frame().inner_margin(Margin::symmetric(8, 8)))
             .show(ui, |ui| self.show_tools(ui));
-        egui::Panel::right("layers")
-            .exact_size(300.0)
-            .resizable(false)
-            .show(ui, |ui| {
-                ui.add_space(6.0);
-                self.show_layers(ui, &mut actions);
-                if let Some(layer) = self.selected_layer().cloned() {
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .id_salt("properties")
-                        .auto_shrink(false)
-                        .show(ui, |ui| {
-                            // Leaves room for the scroll bar.
-                            ui.set_max_width(ui.available_width() - 8.0);
-                            self.show_properties(ui, &layer);
-                        });
-                }
-            });
         self.show_canvas(ui);
-        if let Some(notice) = notice {
-            egui::Area::new(egui::Id::unique("editor notice"))
-                .fixed_pos(self.canvas_rect.center_bottom() - Vec2::new(0.0, 24.0))
-                .pivot(Align2::CENTER_BOTTOM)
-                .interactable(false)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.add(egui::Label::new(notice).extend());
-                    });
-                });
-        }
         self.show_dialog(ui.ctx(), &mut actions);
-        self.show_help(ui.ctx());
         actions
     }
 
+    fn show_inspector(&mut self, ui: &mut Ui, actions: &mut Vec<EditorAction>) {
+        style::section_title(ui, tr("Layers"));
+        self.show_layers(ui, actions);
+        let Some(layer) = self.selected_layer().cloned() else {
+            return;
+        };
+        ui.separator();
+        ScrollArea::vertical()
+            .id_salt("properties")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                // Leaves room for the scroll bar.
+                ui.set_max_width(ui.available_width() - 8.0);
+                self.show_properties(ui, &layer);
+            });
+    }
+
     fn show_tools(&mut self, ui: &mut Ui) {
-        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
         for tool in Tool::ALL {
             let hint = format!("{} ({})\n{}", tool.name(), tool.key().name(), tool.hint());
-            if icon_button(ui, tool.icon(), &hint, self.tool == tool) {
+            let is_current = self.tool == tool;
+            if style::icon_toggle(ui, tool.icon(), 34.0, is_current, &hint).clicked() {
                 self.set_tool(tool);
             }
         }
@@ -98,11 +109,43 @@ impl Editor {
         });
     }
 
-    fn show_top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<EditorAction>) {
-        if icon_button(ui, icon::ARROW_LEFT, tr("Back to viewing"), false) {
+    fn show_header(&mut self, ui: &mut Ui, actions: &mut Vec<EditorAction>) {
+        let back = Some(icon::ARROW_LEFT.into());
+        if style::button(ui, Kind::Ghost, back, tr("Viewer"))
+            .on_hover_text(tr("Back to viewing (Ctrl+W)"))
+            .clicked()
+        {
             actions.extend(self.request_close(Close::Editor));
         }
-        ui.separator();
+        ui.with_layout(Layout::right_to_left(UiAlign::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if icon_button(ui, icon::GEAR_SIX, tr("Settings (Ctrl+,)")) {
+                actions.push(EditorAction::Run(Command::ToggleSettings));
+            }
+            if icon_button(ui, icon::KEYBOARD, tr("Shortcuts (F1)")) {
+                actions.push(EditorAction::Run(Command::ToggleShortcuts));
+            }
+            if icon_button(ui, icon::FOLDER_OPEN, tr("Add an image (Ctrl+O)")) {
+                actions.push(EditorAction::AddImages);
+            }
+            style::separator(ui);
+            let edit = style::button(ui, Kind::Ghost, None, tr("Edit"));
+            Popup::menu(&edit).show(|ui| self.show_edit_menu(ui, actions));
+            let image = style::button(ui, Kind::Ghost, None, tr("Image"));
+            Popup::menu(&image).show(|ui| self.show_image_menu(ui, actions));
+            ui.with_layout(Layout::left_to_right(UiAlign::Center), |ui| {
+                ui.add_space(8.0);
+                let mark = if self.has_unsaved_changes() { " *" } else { "" };
+                let title = RichText::new(format!("{}{mark}", self.name)).size(14.5);
+                let title = Label::new(title.strong()).truncate().selectable(false);
+                ui.add(title);
+            });
+        });
+    }
+
+    /// The bar at the bottom.
+    fn show_actions(&mut self, ui: &mut Ui, actions: &mut Vec<EditorAction>) {
+        ui.spacing_mut().item_spacing.x = 4.0;
         let (can_undo, can_redo) = (self.history.can_undo(), self.history.can_redo());
         if enabled_icon_button(ui, can_undo, icon::ARROW_U_UP_LEFT, tr("Undo (Ctrl+Z)")) {
             self.undo();
@@ -110,62 +153,54 @@ impl Editor {
         if enabled_icon_button(ui, can_redo, icon::ARROW_U_UP_RIGHT, tr("Redo (Ctrl+Y)")) {
             self.redo();
         }
-        ui.separator();
-        ui.menu_button(tr("Image"), |ui| self.show_image_menu(ui, actions));
-        ui.menu_button(tr("Edit"), |ui| self.show_edit_menu(ui, actions));
+        style::separator(ui);
+        let size = self.document().canvas();
+        style::value_chip(ui, &size_text(size.width, size.height))
+            .on_hover_text(tr("Size of the canvas"));
         ui.with_layout(Layout::right_to_left(UiAlign::Center), |ui| {
-            let export =
-                egui::Button::new(format!("{} {}", icon::EXPORT, tr("Export"))).selected(true);
-            let hint = tr("Save as an image (Ctrl+E)");
-            if ui.add(export).on_hover_text(hint).clicked() {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let export = Some(icon::EXPORT.into());
+            if style::button(ui, Kind::Primary, export, tr("Export"))
+                .on_hover_text(tr("Save as an image (Ctrl+E)"))
+                .clicked()
+            {
                 self.open_export();
             }
-            let save = format!("{} {}", icon::FLOPPY_DISK, tr("Save project"));
-            let hint = tr("Keep all layers in a project file (Ctrl+S)");
-            if ui.button(save).on_hover_text(hint).clicked() {
+            let save = Some(icon::FLOPPY_DISK.into());
+            if style::button(ui, Kind::Secondary, save, tr("Save project"))
+                .on_hover_text(tr("Keep all layers in a project file (Ctrl+S)"))
+                .clicked()
+            {
                 actions.push(EditorAction::SaveProject {
                     choose_path: false,
                     close: None,
                 });
             }
-            if icon_button(ui, icon::QUESTION, tr("Shortcuts (F1)"), self.shows_help) {
-                self.shows_help = true;
-            }
-            ui.separator();
+            ui.spacing_mut().item_spacing.x = 4.0;
+            style::separator(ui);
             self.show_zoom(ui);
-            ui.separator();
-            let size = self.document().canvas();
-            ui.weak(size_text(size.width, size.height))
-                .on_hover_text(tr("Size of the canvas"));
-            let mark = if self.has_unsaved_changes() { "*" } else { "" };
-            let title = format!("{}{mark}", self.name);
-            ui.add(egui::Label::new(title).truncate().selectable(false));
         });
     }
 
     /// Laid out from right to left.
     fn show_zoom(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.x = 2.0;
         let center = self.view.center();
-        if icon_button(ui, icon::PLUS, tr("Zoom in (+)"), false) {
+        if icon_button(ui, icon::PLUS, tr("Zoom in (+)")) {
             self.view.zoom_by(ZOOM_STEP, center);
         }
         let zoom = format!("{:.0}%", self.view.scale() * 100.0);
-        let zoom = egui::Button::new(zoom)
-            .frame(false)
-            .min_size([48.0, 30.0].into());
         let hint = tr("Switch between fit (0) and 100% (1)");
-        if ui.add(zoom).on_hover_text(hint).clicked() {
+        if style::pill_button(ui, &zoom, 58.0, hint).clicked() {
             self.view.toggle_actual_size(center);
         }
-        if icon_button(ui, icon::MINUS, tr("Zoom out (-)"), false) {
+        if icon_button(ui, icon::MINUS, tr("Zoom out (-)")) {
             self.view.zoom_by(1.0 / ZOOM_STEP, center);
         }
-        ui.spacing_mut().item_spacing.x = 8.0;
     }
 
     fn show_image_menu(&mut self, ui: &mut Ui, actions: &mut Vec<EditorAction>) {
-        ui.set_min_width(230.0);
+        ui.set_width(270.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
         if menu_entry(ui, true, icon::RESIZE, tr("Resize image…"), "") {
             self.open_resize_image();
         }
@@ -209,7 +244,8 @@ impl Editor {
     }
 
     fn show_edit_menu(&mut self, ui: &mut Ui, actions: &mut Vec<EditorAction>) {
-        ui.set_min_width(230.0);
+        ui.set_width(270.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
         let has_layer = self.selected.is_some();
         let has_selection = self.selection.is_some();
         if menu_entry(ui, has_layer, icon::SCISSORS, tr("Cut"), "Ctrl+X") {
@@ -302,12 +338,11 @@ impl Editor {
             }
         }
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.separator();
-        ui.checkbox(&mut self.settings.snaps, tr("Snapping"))
-            .on_hover_text(tr(
-                "Layers line up with the canvas and each other. Hold Ctrl for the opposite.",
-            ));
-        ui.separator();
+        style::separator(ui);
+        style::toggle(ui, &mut self.settings.snaps, tr("Snapping")).on_hover_text(tr(
+            "Layers line up with the canvas and each other. Hold Ctrl for the opposite.",
+        ));
+        style::separator(ui);
         ui.weak(if is_selected {
             tr("Drag to move. Shift: straight, or free proportions.")
         } else {
@@ -328,7 +363,7 @@ impl Editor {
                 tr("Similar colors around the place you click"),
             ),
         ] {
-            if icon_button(ui, icon, hint, settings.selector == selector) {
+            if icon_choice(ui, icon, hint, settings.selector == selector) {
                 settings.selector = selector;
             }
         }
@@ -336,10 +371,10 @@ impl Editor {
             let hint = tr("How different the colors may be");
             SliderRow::percent(tr("Tolerance"), hint, 0.0, 0.12)
                 .show_in_bar(ui, &mut settings.tolerance);
-            ui.checkbox(&mut settings.wand_everywhere, tr("Everywhere"))
+            style::toggle(ui, &mut settings.wand_everywhere, tr("Everywhere"))
                 .on_hover_text(tr("Also select places that aren't connected"));
         }
-        ui.separator();
+        style::separator(ui);
         if self.selection.is_none() {
             ui.weak(tr(
                 "Drag to select. Shift adds to a selection, Alt removes.",
@@ -362,15 +397,15 @@ impl Editor {
         if enabled_icon_button(ui, has_layer, icon::ERASER, tr("Clear the area (Del)")) {
             self.delete();
         }
-        ui.separator();
-        if icon_button(ui, icon::CROP, tr("Crop to selection"), false) {
+        style::separator(ui);
+        if icon_button(ui, icon::CROP, tr("Crop to selection")) {
             self.crop_to_selection();
         }
         let hint = tr("Invert the selection (Ctrl+Shift+I)");
-        if icon_button(ui, icon::SELECTION_INVERSE, hint, false) {
+        if icon_button(ui, icon::SELECTION_INVERSE, hint) {
             self.invert_selection();
         }
-        if icon_button(ui, icon::SELECTION_SLASH, tr("Deselect (Ctrl+D)"), false) {
+        if icon_button(ui, icon::SELECTION_SLASH, tr("Deselect (Ctrl+D)")) {
             self.selection = None;
         }
     }
@@ -395,7 +430,7 @@ impl Editor {
             .show_in_bar(ui, &mut settings.brush_hardness);
         SliderRow::percent(tr("Opacity"), tr("How strong each stroke is"), 0.01, 1.0)
             .show_in_bar(ui, &mut settings.brush_opacity);
-        ui.separator();
+        style::separator(ui);
         if self.selected_layer().is_some_and(|layer| !layer.visible) {
             let color = ui.visuals().warn_fg_color;
             ui.colored_label(
@@ -432,13 +467,13 @@ impl Editor {
             (ShapeKind::Line, icon::LINE_SEGMENT),
             (ShapeKind::Arrow, icon::ARROW_UP_RIGHT),
         ] {
-            if icon_button(ui, icon, shape_name(kind), settings.shape == kind) {
+            if icon_choice(ui, icon, shape_name(kind), settings.shape == kind) {
                 settings.shape = kind;
             }
         }
         let is_line = matches!(settings.shape, ShapeKind::Line | ShapeKind::Arrow);
         if !is_line {
-            ui.checkbox(&mut settings.shape_filled, tr("Filled"));
+            style::toggle(ui, &mut settings.shape_filled, tr("Filled"));
         }
         if is_line || !settings.shape_filled {
             let hint = tr("How thick the line is, in pixels");
@@ -448,7 +483,7 @@ impl Editor {
             row.logarithmic = Some(1.0);
             row.show_in_bar(ui, &mut settings.shape_stroke);
         }
-        ui.separator();
+        style::separator(ui);
         ui.weak(if is_line {
             tr("Drag to draw. Shift: straight or at an even angle")
         } else {
@@ -493,17 +528,23 @@ impl Editor {
             decimals: 1,
             suffix: "°",
             logarithmic: None,
+            neutral: 0.0,
         };
         row.show_in_bar(ui, &mut straighten);
         self.set_straighten(straighten);
         if let Some(size) = self.crop.map(|area| area.size()) {
             ui.weak(size_text(size.width, size.height));
         }
-        let apply = egui::Button::new(tr("Apply")).selected(true);
-        if ui.add(apply).on_hover_text("Enter").clicked() {
+        if style::button(ui, Kind::Primary, None, tr("Apply"))
+            .on_hover_text("Enter")
+            .clicked()
+        {
             self.apply_crop();
         }
-        if ui.button(tr("Cancel")).on_hover_text("Esc").clicked() {
+        if style::button(ui, Kind::Ghost, None, tr("Cancel"))
+            .on_hover_text("Esc")
+            .clicked()
+        {
             self.set_tool(Tool::Move);
         }
     }

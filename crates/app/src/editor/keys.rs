@@ -3,7 +3,7 @@ use winit::{
     keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
 };
 
-use super::{Editor, EditorAction, Tool, selection::Selection, tool::MAX_BRUSH};
+use super::{Close, Editor, EditorAction, Tool, selection::Selection, tool::MAX_BRUSH};
 
 pub const ZOOM_STEP: f32 = 1.25;
 const BRUSH_STEP: f32 = 1.2;
@@ -11,8 +11,7 @@ const BRUSH_STEP: f32 = 1.2;
 impl Editor {
     /// Handles shortcuts; not called while a text field has the keyboard.
     pub fn on_key(&mut self, event: &KeyEvent, modifiers: ModifiersState) -> Option<EditorAction> {
-        if self.dialog.is_some() || self.shows_help || modifiers.alt_key() || modifiers.super_key()
-        {
+        if self.dialog.is_some() || modifiers.alt_key() || modifiers.super_key() {
             return None;
         }
         if modifiers.control_key() {
@@ -38,7 +37,6 @@ impl Editor {
             Key::Named(NamedKey::ArrowRight) => self.nudge(1.0, 0.0, modifiers),
             Key::Named(NamedKey::ArrowUp) => self.nudge(0.0, -1.0, modifiers),
             Key::Named(NamedKey::ArrowDown) => self.nudge(0.0, 1.0, modifiers),
-            Key::Named(NamedKey::F1) => self.shows_help = true,
             Key::Named(NamedKey::F2) => self.start_renaming(),
             Key::Character("+" | "=") => self.view.zoom_by(ZOOM_STEP, self.view.center()),
             Key::Character("-") => self.view.zoom_by(1.0 / ZOOM_STEP, self.view.center()),
@@ -83,6 +81,7 @@ impl Editor {
                 });
             }
             ("e", false) => self.open_export(),
+            ("w", false) => return self.request_close(Close::Editor),
             ("o", false) => return Some(EditorAction::AddImages),
             ("n", true) => self.add_paint_layer(),
             ("c", false) => return self.copy(),

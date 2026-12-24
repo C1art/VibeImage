@@ -59,8 +59,7 @@ impl App {
             Command::ToggleGallery => self.toggle_gallery(),
             Command::ToggleFilmstrip => {
                 let show = !self.library.settings.filmstrip;
-                self.library.settings.filmstrip = show;
-                self.change_library(move |library| library.settings.filmstrip = show);
+                self.change_settings(|settings| settings.filmstrip = show);
             }
             Command::OpenAt(index) => {
                 if let Some(path) = self.folder.get(index).map(Path::to_owned) {
@@ -94,10 +93,7 @@ impl App {
 
     fn toggle_gallery(&mut self) {
         if self.gallery.is_some() {
-            // Without an image, there would be nothing else to look at.
-            if self.shown.is_some() || self.message.is_some() {
-                self.gallery = None;
-            }
+            self.gallery = None;
         } else if self.folder.len() > 0 {
             let current = self
                 .shown
@@ -113,7 +109,7 @@ impl App {
         self.folder = folder;
         self.requested = None;
         self.shown = None;
-        self.message = None;
+        self.error = None;
         self.gallery = Some(Gallery::new(0));
         self.update_title();
     }
@@ -225,9 +221,9 @@ impl App {
     pub(super) fn advance_slideshow(&mut self) {
         if self.slideshow.is_some_and(|next| next <= Instant::now()) {
             self.slideshow = Some(Instant::now() + SLIDE_DURATION);
-            // A slow image gets its time once it is there. One that can't be opened leaves a message.
+            // A slow image gets its time once it is there. One that can't be opened leaves an error.
             let is_loaded = self.shown.as_ref().map(|shown| &shown.path) == self.requested.as_ref();
-            if is_loaded || self.message.is_some() {
+            if is_loaded || self.error.is_some() {
                 self.browse(1);
             }
         }

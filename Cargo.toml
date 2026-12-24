@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/C1art/VibeImage"
@@ -17,6 +17,7 @@ document = { path = "crates/document" }
 library = { path = "crates/library" }
 pixels = { path = "crates/pixels" }
 render = { path = "crates/render" }
+style = { path = "crates/style" }
 update = { path = "crates/update" }
 
 arboard = { version = "3.7", default-features = false, features = ["image-data"] }
@@ -46,7 +47,7 @@ sha2 = "0.10"
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
 ureq = { version = "3.6", default-features = false }
 wgpu = { version = "30", default-features = false, features = ["dx12", "std", "vulkan", "wgsl"] }
-windows = { version = "0.62", features = ["Win32_Globalization", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Globalization", "Win32_Graphics_Imaging", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 
 [profile.release]

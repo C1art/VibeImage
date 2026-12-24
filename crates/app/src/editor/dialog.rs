@@ -1,8 +1,10 @@
 use crate::language::tr;
+use crate::ui::parts::{Answer, answer_buttons, hint, show_modal};
 use codec::Format;
 use document::Document;
 use egui::{Context, Ui};
 use pixels::Size;
+use style::dialog_title;
 
 use super::{
     Close, Editor, EditorAction, ExportSettings,
@@ -12,7 +14,6 @@ use super::{
 };
 
 const MAX_SIDE: u32 = 30_000;
-const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(90.0, 30.0);
 
 #[derive(Clone, Debug)]
 pub enum EditorDialog {
@@ -30,57 +31,46 @@ pub enum EditorDialog {
     Unsaved(Close),
 }
 
-/// How a dialog was answered.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Answer {
-    Confirm,
-    Alternative,
-    Cancel,
-}
-
 impl Editor {
     pub(super) fn show_dialog(&mut self, context: &Context, actions: &mut Vec<EditorAction>) {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        let mut answer = None;
-        let response = egui::Modal::new(egui::Id::unique("editor dialog")).show(context, |ui| {
-            ui.set_width(340.0);
-            ui.spacing_mut().item_spacing.y = 10.0;
-            match &mut dialog {
-                EditorDialog::Export => self.show_export(ui, &mut answer),
+        let answer = show_modal(
+            context,
+            "editor dialog",
+            380.0,
+            |ui, answer| match &mut dialog {
+                EditorDialog::Export => self.show_export(ui, answer),
                 EditorDialog::ResizeImage { size, keeps_aspect } => {
-                    ui.heading(tr("Resize image"));
+                    dialog_title(ui, tr("Resize image"));
                     let canvas = self.document().canvas();
                     size_fields(ui, size, keeps_aspect.then_some(canvas));
                     percent_field(ui, size, canvas);
-                    ui.checkbox(keeps_aspect, tr("Keep proportions"));
-                    buttons(ui, tr("Resize"), None, &mut answer);
+                    style::toggle(ui, keeps_aspect, tr("Keep proportions"));
+                    answer_buttons(ui, tr("Resize"), None, answer);
                 }
                 EditorDialog::ResizeCanvas { size, position } => {
-                    ui.heading(tr("Resize canvas"));
+                    dialog_title(ui, tr("Resize canvas"));
                     ui.label(tr(
                         "Changes the space around the layers, not the layers themselves.",
                     ));
                     size_fields(ui, size, None);
                     position_grid(ui, position);
-                    buttons(ui, tr("Resize"), None, &mut answer);
+                    answer_buttons(ui, tr("Resize"), None, answer);
                 }
                 EditorDialog::RemoveBackground(step) => {
-                    self.show_background_removal(ui, step, &mut answer);
+                    self.show_background_removal(ui, step, answer);
                 }
                 EditorDialog::Unsaved(_) => {
-                    ui.heading(tr("Save your changes?"));
+                    dialog_title(ui, tr("Save your changes?"));
                     ui.label(tr(
                         "A project keeps all layers and edits, so you can continue later.",
                     ));
-                    buttons(ui, tr("Save project"), Some(tr("Don't save")), &mut answer);
+                    answer_buttons(ui, tr("Save project"), Some(tr("Don't save")), answer);
                 }
-            }
-        });
-        if response.should_close() {
-            answer.get_or_insert(Answer::Cancel);
-        }
+            },
+        );
         let is_too_large = match dialog {
             EditorDialog::ResizeImage { size, .. } | EditorDialog::ResizeCanvas { size, .. } => {
                 !Document::allows(size)
@@ -124,53 +114,57 @@ impl Editor {
             (EditorDialog::Unsaved(close), Answer::Confirm) => {
                 actions.push(EditorAction::SaveProject {
                     choose_path: false,
-                    close: Some(*close),
+                    close: Some(close.clone()),
                 });
             }
             (EditorDialog::Unsaved(close), Answer::Alternative) => {
-                actions.push(EditorAction::Close(*close));
+                actions.push(EditorAction::Close(close.clone()));
             }
             _ => {}
         }
     }
 
     fn show_export(&mut self, ui: &mut Ui, answer: &mut Option<Answer>) {
-        ui.heading(tr("Export image"));
+        dialog_title(ui, tr("Export image"));
         let canvas = self.document().canvas();
         let ExportSettings {
             format,
             quality,
             scale,
         } = &mut self.export;
-        ui.horizontal(|ui| {
-            for choice in EXPORT_FORMATS {
-                ui.selectable_value(format, choice, choice.name());
-            }
-        });
+        let picked = EXPORT_FORMATS.iter().position(|choice| choice == format);
+        if let Some(index) = style::chips(ui, &EXPORT_FORMATS.map(Format::name), picked) {
+            *format = EXPORT_FORMATS[index];
+        }
         if *format == Format::Jpeg {
             let mut value = f32::from(*quality) / 100.0;
-            let hint = tr("Lower quality makes smaller files");
-            SliderRow::percent(tr("Quality"), hint, 0.01, 0.92).show(ui, &mut value);
+            let explanation = tr("Lower quality makes smaller files");
+            SliderRow::percent(tr("Quality"), explanation, 0.01, 0.92).show(ui, &mut value);
             *quality = (value * 100.0).round() as u8;
-            ui.weak(tr(
-                "JPEG has no transparency; transparent areas become white.",
-            ));
+            hint(
+                ui,
+                tr("JPEG has no transparency; transparent areas become white."),
+            );
         }
         let mut value = *scale / 100.0;
-        let hint = tr("Compared to the canvas");
-        SliderRow::percent(tr("Size"), hint, 0.01, 1.0).show(ui, &mut value);
+        let explanation = tr("Compared to the canvas");
+        SliderRow::percent(tr("Size"), explanation, 0.01, 1.0).show(ui, &mut value);
         *scale = value * 100.0;
         let scaled = |side: u32| ((side as f32 * *scale / 100.0).round() as u32).max(1);
-        ui.weak(size_text(scaled(canvas.width), scaled(canvas.height)));
+        hint(ui, size_text(scaled(canvas.width), scaled(canvas.height)));
         if *format == Format::Bmp && !self.metadata.is_empty() {
-            ui.weak(tr("BMP can't store camera data such as date and exposure."));
+            hint(
+                ui,
+                tr("BMP can't store camera data such as date and exposure."),
+            );
         }
         if self.document().layers().len() > 1 {
-            ui.weak(tr(
-                "The image won't contain separate layers. Save a project to keep them.",
-            ));
+            hint(
+                ui,
+                tr("The image won't contain separate layers. Save a project to keep them."),
+            );
         }
-        buttons(ui, tr("Export"), None, answer);
+        answer_buttons(ui, tr("Export"), None, answer);
     }
 
     pub(super) fn open_export(&mut self) {
@@ -266,46 +260,4 @@ fn size_fields(ui: &mut Ui, size: &mut Size, aspect: Option<Size>) {
     if !Document::allows(*size) {
         ui.colored_label(ui.visuals().error_fg_color, tr("This canvas is too large"));
     }
-}
-
-/// Doesn't claim more height than it needs, or dialogs whose content shrinks would keep a gap.
-fn button_row(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    let size = egui::Vec2::new(ui.available_width(), BUTTON_SIZE.y);
-    let layout = egui::Layout::right_to_left(egui::Align::Center);
-    ui.allocate_ui_with_layout(size, layout, content);
-}
-
-pub fn cancel_button(ui: &mut Ui, answer: &mut Option<Answer>) {
-    button_row(ui, |ui| {
-        let button = egui::Button::new(tr("Cancel")).min_size(BUTTON_SIZE);
-        if ui.add(button).clicked() {
-            *answer = Some(Answer::Cancel);
-        }
-    });
-}
-
-pub fn buttons(ui: &mut Ui, confirm: &str, alternative: Option<&str>, answer: &mut Option<Answer>) {
-    button_row(ui, |ui| {
-        let size = BUTTON_SIZE;
-        // Enter presses the focused button instead, if there is one.
-        let is_free = ui.memory(|memory| memory.focused().is_none());
-        let enter = is_free && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        let button = egui::Button::new(confirm).min_size(size).selected(true);
-        if ui.add(button).clicked() || enter {
-            *answer = Some(Answer::Confirm);
-        }
-        if let Some(alternative) = alternative
-            && ui
-                .add(egui::Button::new(alternative).min_size(size))
-                .clicked()
-        {
-            *answer = Some(Answer::Alternative);
-        }
-        if ui
-            .add(egui::Button::new(tr("Cancel")).min_size(size))
-            .clicked()
-        {
-            *answer = Some(Answer::Cancel);
-        }
-    });
 }
