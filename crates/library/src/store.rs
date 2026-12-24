@@ -17,8 +17,6 @@ pub struct Library {
     version: u32,
     pub settings: Settings,
     pub recent: RecentFiles,
-    /// In seconds since 1970.
-    pub last_update_check: u64,
 }
 
 impl Default for Library {
@@ -27,7 +25,6 @@ impl Default for Library {
             version: CURRENT_VERSION,
             settings: Settings::default(),
             recent: RecentFiles::default(),
-            last_update_check: 0,
         }
     }
 }
