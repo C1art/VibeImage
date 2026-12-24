@@ -5,7 +5,7 @@ use pixels::{Coverage, PixelBuffer};
 use rten::{ModelOptions, OpRegistry, Value, op_registry};
 use rten_tensor::{NdTensor, prelude::*};
 
-use crate::{CutoutError, refine::refine};
+use crate::{CutoutError, quantized::split_weights, refine::refine};
 
 /// What the networks were trained with: mean and deviation of each color channel.
 const NORMALIZATION: [(f32, f32); 3] = [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)];
@@ -42,7 +42,7 @@ impl Model {
     ) -> Result<Option<Coverage>, CutoutError> {
         let input = self.input(image)?;
         let network = ModelOptions::with_ops(operations())
-            .load(file)
+            .load(split_weights(file)?)
             .map_err(unusable)?;
         let (Some(&source), Some(&target)) =
             (network.input_ids().first(), network.output_ids().first())
