@@ -41,7 +41,8 @@ pub(crate) fn coverage(outlines: &[Vec<Point>], size: Size) -> Vec<f32> {
                 crossings.clear();
                 crossings.extend(row.iter().filter_map(|&index| {
                     let (a, b) = edges[index as usize];
-                    ((a.y <= y) != (b.y <= y)).then(|| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
+                    ((a.y <= y) != (b.y <= y))
+                        .then_some(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
                 }));
                 crossings.sort_by(f32::total_cmp);
                 for span in crossings.as_chunks::<2>().0 {
