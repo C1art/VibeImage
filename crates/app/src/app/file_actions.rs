@@ -9,7 +9,7 @@ use codec::{Format, LossPolicy, Metadata, Reorientation};
 use library::Library;
 use pixels::Size;
 
-use super::{App, Shown, WELCOME};
+use super::{App, Shown};
 use crate::language::{key, tr};
 use crate::tf;
 use crate::{
@@ -51,10 +51,6 @@ impl App {
                 self.change_library(|library| library.recent.clear());
                 return true;
             }
-            Command::ShowSettings => {
-                self.dialog = Some(Dialog::Settings(self.library.settings.clone()));
-                return true;
-            }
             Command::Edit => {
                 self.edit_shown();
                 return true;
@@ -63,12 +59,6 @@ impl App {
                 self.dialog = Some(Dialog::NewCanvas {
                     size: Size::new(1920, 1080),
                     transparent: false,
-                });
-                return true;
-            }
-            Command::ShowUpdate => {
-                self.dialog = self.update.available().map(|version| Dialog::Update {
-                    version: version.to_owned(),
                 });
                 return true;
             }
@@ -139,25 +129,22 @@ impl App {
             Some(Dialog::LossyRotation { path, change, .. }) => {
                 self.save_orientation(path, change, LossPolicy::Accept);
             }
-            Some(Dialog::Settings(settings)) => {
-                self.change_library(move |library| library.settings = settings);
-            }
             Some(Dialog::NewCanvas { size, transparent }) => {
                 self.create_canvas(size, transparent);
             }
             Some(Dialog::Convert { files, settings }) => self.start_conversion(files, settings),
             Some(Dialog::ConvertFailures { .. }) => {}
-            Some(Dialog::Update { .. }) => self.download_update(),
             None => {}
         }
     }
 
-    pub(super) fn change_library(&self, change: impl FnOnce(&mut Library) + Send + 'static) {
+    pub(super) fn change_library(&mut self, change: impl FnOnce(&mut Library) + Send + 'static) {
+        self.pending_changes += 1;
         self.loader
             .run_file_job(move || Some(files::update_library(change)));
     }
 
-    pub(super) fn remember(&self, path: &Path) {
+    pub(super) fn remember(&mut self, path: &Path) {
         // Relative paths would mean something else the next time the app starts.
         if let Ok(path) = std::path::absolute(path) {
             self.change_library(move |library| library.recent.add(&path));
@@ -228,17 +215,31 @@ impl App {
                     Some(FileResult::PasteReady(Box::new(image)))
                 });
             }
-            FileResult::LibraryChanged(library) => {
+            FileResult::LibraryLoaded(library) => {
                 self.library = library;
+                self.is_library_loaded = true;
+                self.restore_window();
                 self.apply_settings();
                 self.look_for_updates();
             }
-            FileResult::UpdateFound(update) => self.update.found(update),
-            FileResult::UpdateDownloaded(path) => self.install_update(&path),
-            FileResult::UpdateFailed(reason) => {
-                self.update.retry();
-                self.notify(tf!("Can't download the update: {reason}", reason = reason));
+            FileResult::LibraryChanged(library) => {
+                self.pending_changes = self.pending_changes.saturating_sub(1);
+                if self.pending_changes == 0 {
+                    self.library = library;
+                    self.apply_settings();
+                }
             }
+            FileResult::LibraryNotSaved(reason) => {
+                self.pending_changes = self.pending_changes.saturating_sub(1);
+                self.notify(tf!("Can't save the settings: {error}", error = reason));
+            }
+            FileResult::UpdateChecked { is_asked, result } => {
+                self.on_update_checked(is_asked, result);
+            }
+            FileResult::UpdateProgress(bytes) => self.on_update_progress(bytes),
+            FileResult::UpdateCancelled => self.on_update_cancelled(),
+            FileResult::UpdateDownloaded(path) => self.install_update(&path),
+            FileResult::UpdateFailed(reason) => self.on_update_failed(&reason),
             FileResult::EditorReady(source) => self.start_editor(*source),
             FileResult::LayerReady { name, image } => self.add_to_editor(&name, image),
             FileResult::ProjectSaved {
@@ -267,7 +268,7 @@ impl App {
         }
     }
 
-    pub(super) fn forget_recent(&self, path: &Path) {
+    pub(super) fn forget_recent(&mut self, path: &Path) {
         let path = path.to_owned();
         self.change_library(move |library| library.recent.remove(&path));
     }
@@ -285,11 +286,7 @@ impl App {
         self.shown = None;
         match neighbor {
             Some(neighbor) => self.open(neighbor),
-            None => {
-                self.requested = None;
-                self.message = Some(WELCOME.to_owned());
-                self.update_title();
-            }
+            None => self.close_file(),
         }
     }
 

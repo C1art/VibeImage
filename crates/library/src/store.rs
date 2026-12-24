@@ -17,6 +17,18 @@ pub struct Library {
     version: u32,
     pub settings: Settings,
     pub recent: RecentFiles,
+    pub window: Option<WindowPlacement>,
+}
+
+/// Where the window was when it was closed last, in pixels of the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowPlacement {
+    pub x: i32,
+    pub y: i32,
+    /// Without the borders. Also remembered while it is maximized.
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
 }
 
 impl Default for Library {
@@ -25,6 +37,7 @@ impl Default for Library {
             version: CURRENT_VERSION,
             settings: Settings::default(),
             recent: RecentFiles::default(),
+            window: None,
         }
     }
 }
@@ -88,7 +101,8 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ThemeChoice;
+    use crate::WheelAction;
+    use style::ColorTheme;
 
     struct TempFolder(PathBuf);
 
@@ -111,7 +125,7 @@ mod tests {
     fn library_round_trips() {
         let folder = TempFolder::new("round-trip");
         let mut library = Library::default();
-        library.settings.theme = ThemeChoice::Dark;
+        library.settings.accent = ColorTheme::Coral;
         library.recent.add(Path::new("a.png"));
         library.recent.add(Path::new("b.png"));
         library.recent.add(Path::new("a.png"));
@@ -125,12 +139,14 @@ mod tests {
     }
 
     #[test]
-    fn files_with_missing_or_unknown_fields_still_load() {
+    fn files_of_other_versions_still_load() {
         let folder = TempFolder::new("partial");
-        let text = r#"{"version": 1, "settings": {"theme": "light", "future": 3}}"#;
+        let text =
+            r#"{"version": 1, "settings": {"theme": "light", "wheel": "browse", "future": 3}}"#;
         fs::write(folder.0.join(FILE_NAME), text).unwrap();
         let library = Library::load(&folder.0).unwrap();
-        assert_eq!(library.settings.theme, ThemeChoice::Light);
+        assert_eq!(library.settings.wheel, WheelAction::Browse);
+        assert_eq!(library.settings.accent, ColorTheme::Purple);
         assert!(library.settings.check_for_updates);
     }
 

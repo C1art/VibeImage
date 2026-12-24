@@ -8,13 +8,13 @@ mod commands;
 mod content;
 mod dialog;
 mod geometry;
-mod help;
 mod keys;
 mod layers;
 mod overlay;
 mod paint;
 mod properties;
 mod selection;
+mod shortcuts;
 mod tones;
 mod tool;
 mod widgets;
@@ -35,23 +35,26 @@ use pixels::{Rgba8, Size};
 use render::Renderer;
 
 use crate::tf;
-use crate::view::View;
+use crate::{command::Command, view::View};
 use background::Removal;
 use canvas::Drag;
 use dialog::EditorDialog;
 use geometry::Area;
 use selection::Selection;
 use tones::{Channel, Histogram};
-use tool::{Tool, ToolSettings};
+use tool::ToolSettings;
 use worker::{PREVIEW_SCALES, Preview, PreviewRequest, PreviewWorker, area_to_compose};
 
-pub use tool::ExportSettings;
+pub use shortcuts::EDITOR_SHORTCUTS;
+pub use tool::{ExportSettings, Tool};
 pub use worker::WorkerEvent;
 
 /// Things the editor needs the app to do, because they involve files or the clipboard.
 #[derive(Clone, Debug)]
 pub enum EditorAction {
     Close(Close),
+    /// Something that isn't about the picture.
+    Run(Command),
     SaveProject {
         choose_path: bool,
         /// What to do once it is saved.
@@ -72,11 +75,13 @@ enum CloneSource {
     Offset(Point),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Close {
     /// Go back to viewing.
     Editor,
     App,
+    /// Look at another file.
+    Open(PathBuf),
 }
 
 /// What an editor starts from.
@@ -143,7 +148,6 @@ pub struct Editor {
     /// Set when new text should be ready to be typed.
     focus_text: bool,
     font_filter: String,
-    shows_help: bool,
 }
 
 impl Editor {
@@ -198,7 +202,6 @@ impl Editor {
             renaming: None,
             focus_text: false,
             font_filter: String::new(),
-            shows_help: false,
         })
     }
 
@@ -212,6 +215,16 @@ impl Editor {
 
     pub fn mark_saved(&mut self, document: Document) {
         self.saved = document;
+    }
+
+    /// Whether a question has to be answered first.
+    pub const fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    /// Where the picture is in the window.
+    pub const fn canvas_rect(&self) -> egui::Rect {
+        self.canvas_rect
     }
 
     /// The tools as they are set now, for the next time.

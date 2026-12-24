@@ -2,7 +2,23 @@
 
 use std::path::{Path, PathBuf};
 
+use style::ColorTheme;
 use winit::window::{Window, WindowAttributes};
+
+#[cfg(windows)]
+mod shell_icon;
+
+/// The icons in the program are numbered from 1 in this order, which build.rs decides.
+const ICONS: &str = env!("ICONS");
+
+/// The number that the icon in this color has as a resource of the program.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn icon_number(theme: ColorTheme) -> u16 {
+    let number = (1..)
+        .zip(ICONS.split(','))
+        .find_map(|(number, name)| (name == theme.id()).then_some(number));
+    number.unwrap_or(1)
+}
 
 #[cfg(windows)]
 mod system {
@@ -15,14 +31,20 @@ mod system {
 
     use windows::{
         Win32::{
+            Foundation::{HWND, RECT},
             Globalization::GetUserDefaultLocaleName,
-            UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+            UI::{
+                Shell::ShellExecuteW,
+                WindowsAndMessaging::{
+                    FindWindowExW, GetWindowRect, IsWindowVisible, SW_SHOWNORMAL,
+                },
+            },
         },
-        core::{HSTRING, w},
+        core::{HSTRING, PCWSTR, w},
     };
     use winit::{
         dpi::PhysicalSize,
-        platform::windows::{IconExtWindows, WindowAttributesExtWindows},
+        platform::windows::{IconExtWindows, WindowAttributesExtWindows, WindowExtWindows},
         raw_window_handle::{
             DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
             Win32WindowHandle, WindowHandle,
@@ -30,7 +52,7 @@ mod system {
         window::Icon,
     };
 
-    use super::{Path, PathBuf, Window, WindowAttributes};
+    use super::{ColorTheme, Path, PathBuf, Window, WindowAttributes, icon_number, shell_icon};
 
     static OWNER: AtomicIsize = AtomicIsize::new(0);
 
@@ -93,13 +115,67 @@ mod system {
             .save_file()
     }
 
+    fn icon(theme: ColorTheme, size: u32) -> Option<Icon> {
+        Icon::from_resource(icon_number(theme), Some(PhysicalSize::new(size, size))).ok()
+    }
+
     /// Shows the program's own icon in the title bar and the taskbar.
-    pub fn with_icon(attributes: WindowAttributes) -> WindowAttributes {
-        // The number is the one that build.rs gives the icon.
-        let icon = |size| Icon::from_resource(1, Some(PhysicalSize::new(size, size))).ok();
+    pub fn with_icon(attributes: WindowAttributes, theme: ColorTheme) -> WindowAttributes {
         attributes
-            .with_window_icon(icon(32))
-            .with_taskbar_icon(icon(64))
+            .with_window_icon(icon(theme, 32))
+            .with_taskbar_icon(icon(theme, 64))
+    }
+
+    pub fn set_icon(window: &Window, theme: ColorTheme) {
+        window.set_window_icon(icon(theme, 32));
+        window.set_taskbar_icon(icon(theme, 64));
+    }
+
+    /// The same for shortcuts and files in Explorer. Too slow for the UI thread.
+    pub fn set_shell_icon(theme: ColorTheme) {
+        shell_icon::update(icon_number(theme));
+    }
+
+    /// The corners of the app's other windows, so that a new one doesn't cover them exactly.
+    pub fn other_windows(own: &Window) -> Vec<(i32, i32)> {
+        // The class that winit gives all its windows. Those of other programs do no harm here.
+        let class = w!("Window Class");
+        let own = own.window_handle().map(|handle| handle.as_raw());
+        let own = match own {
+            Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
+            _ => 0,
+        };
+        let mut corners = Vec::new();
+        let mut last = None;
+        // SAFETY: The class name ends with a zero. The other window may be gone at any time, in
+        // which case the functions fail without doing harm.
+        while let Ok(window) = unsafe { FindWindowExW(None, last, class, PCWSTR::null()) }
+            && window != HWND::default()
+            && corners.len() < 100
+        {
+            last = Some(window);
+            let mut area = RECT::default();
+            // SAFETY: As above, and the rectangle is valid for writing.
+            let is_visible = unsafe {
+                IsWindowVisible(window).as_bool() && GetWindowRect(window, &mut area).is_ok()
+            };
+            if is_visible && window.0 as isize != own {
+                corners.push((area.left, area.top));
+            }
+        }
+        corners
+    }
+
+    pub fn open_url(url: &str) -> Result<(), String> {
+        let url = HSTRING::from(url);
+        // SAFETY: Both strings are valid and end with a zero, and they outlive the call.
+        let result = unsafe { ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOWNORMAL) };
+        // Values up to 32 are error codes instead of handles.
+        if result.0 as usize > 32 {
+            Ok(())
+        } else {
+            Err("Windows has no app that can open links".into())
+        }
     }
 
     pub fn run_installer(path: &Path) -> Result<(), String> {
@@ -149,7 +225,7 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
-    use super::{Path, PathBuf, Window, WindowAttributes};
+    use super::{ColorTheme, Path, PathBuf, Window, WindowAttributes};
 
     /// Answers every file dialog, because there are none here.
     const DIALOG_ANSWER: &str = "VIBEIMAGE_DIALOG_PATH";
@@ -162,8 +238,20 @@ mod system {
         pick_image().map(|path| path.with_file_name(name))
     }
 
-    pub fn with_icon(attributes: WindowAttributes) -> WindowAttributes {
+    pub fn with_icon(attributes: WindowAttributes, _: ColorTheme) -> WindowAttributes {
         attributes
+    }
+
+    pub fn set_icon(_: &Window, _: ColorTheme) {}
+
+    pub fn set_shell_icon(_: ColorTheme) {}
+
+    pub fn other_windows(_: &Window) -> Vec<(i32, i32)> {
+        Vec::new()
+    }
+
+    pub fn open_url(_: &str) -> Result<(), String> {
+        Err("only available on Windows".into())
     }
 
     pub fn set_dialog_owner(_: &Window) {}
@@ -192,6 +280,21 @@ mod system {
 }
 
 pub use system::{
-    choose_save_path, language, move_to_recycle_bin, pick_image, print, run_installer,
-    set_dialog_owner, show_error, show_in_folder, with_icon,
+    choose_save_path, language, move_to_recycle_bin, open_url, other_windows, pick_image, print,
+    run_installer, set_dialog_owner, set_icon, set_shell_icon, show_error, show_in_folder,
+    with_icon,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_color_has_its_icon_in_the_program() {
+        let mut numbers = ColorTheme::ALL.map(icon_number);
+        numbers.sort_unstable();
+        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7]);
+        // The one that Windows shows for the program.
+        assert_eq!(icon_number(library::Settings::default().accent), 1);
+    }
+}

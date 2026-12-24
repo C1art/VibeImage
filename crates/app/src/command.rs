@@ -22,8 +22,17 @@ pub enum Command {
     /// Opens the current image in the editor.
     Edit,
     NewCanvas,
-    ShowUpdate,
-    ShowSettings,
+    /// Goes back to the welcome screen.
+    CloseFile,
+    ToggleSettings,
+    ToggleShortcuts,
+    CheckForUpdates,
+    InstallUpdate,
+    PostponeUpdate,
+    /// Never offers this version again.
+    SkipUpdate,
+    CancelUpdate,
+    ShowReleases,
     SaveOrientation,
     CopyImage,
     CopyPath,
@@ -50,6 +59,15 @@ pub enum Command {
 }
 
 impl Command {
+    /// Keys that work everywhere in the app.
+    pub fn from_global_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Self> {
+        match event.logical_key.as_ref() {
+            Key::Named(NamedKey::F1) => Some(Self::ToggleShortcuts),
+            Key::Character(",") if modifiers.control_key() => Some(Self::ToggleSettings),
+            _ => None,
+        }
+    }
+
     pub fn from_key(event: &KeyEvent, modifiers: ModifiersState) -> Option<Self> {
         if modifiers.alt_key() || modifiers.super_key() {
             return None;
@@ -66,7 +84,7 @@ impl Command {
                 Key::Character("-") => Some(Self::ZoomOut),
                 Key::Character("0") => Some(Self::Fit),
                 Key::Character("1") => Some(Self::ActualSize),
-                Key::Character(",") => Some(Self::ShowSettings),
+                Key::Character("w") => Some(Self::CloseFile),
                 Key::Character("o") => Some(Self::Open),
                 Key::Character("n") => Some(Self::NewCanvas),
                 Key::Character("s") => Some(Self::SaveOrientation),
@@ -82,6 +100,7 @@ impl Command {
             Key::Named(NamedKey::ArrowRight | NamedKey::PageDown) => Self::Next,
             Key::Named(NamedKey::ArrowLeft | NamedKey::PageUp) => Self::Previous,
             Key::Named(NamedKey::Space) => Self::TogglePlayback,
+            Key::Named(NamedKey::Tab) => Self::ToggleInfo,
             Key::Named(NamedKey::F2) => Self::Rename,
             Key::Named(NamedKey::Delete) => Self::Delete,
             Key::Named(NamedKey::F11) => Self::ToggleFullscreen,

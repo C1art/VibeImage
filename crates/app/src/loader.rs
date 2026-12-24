@@ -41,6 +41,8 @@ pub enum AppEvent {
     Thumbnail(Thumbnail),
     Converted(Progress),
     FileTask(FileResult),
+    /// A file that was opened elsewhere, but belongs into this window.
+    HandedOver(Option<PathBuf>),
     /// Results for an editor that has been closed since are recognized by its session.
     Editor {
         session: u64,

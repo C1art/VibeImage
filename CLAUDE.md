@@ -33,6 +33,7 @@ Priorities, in order: fast startup and low resource use, clean modern UI, featur
 Cargo workspace:
 
 - `crates/app/` — entry point, window, UI, input, OS integration; editor UI in `app/src/editor/`
+- `crates/style/` — the look and controls shared with the other Vibe apps; knows nothing about images or this app
 - `crates/render/` — draws images to the screen with `wgpu`; shaders in `render/shaders/*.wgsl`
 - `crates/compose/` — turns a document into final pixels on the CPU
 - `crates/document/` — layers, edits, undo, and the layered project format (pure logic, no file I/O)

@@ -20,8 +20,10 @@ Download the setup file from [Releases](https://github.com/C1art/VibeImage/relea
 | Ctrl+S | Save the rotation |
 | G, T | Gallery, filmstrip |
 | F11 or F, F5 | Fullscreen, slideshow |
-| I | Image details |
+| Tab or I | Image details |
 | E | Edit |
+| Ctrl+W | Close the image |
+| F1 | All shortcuts |
 
 Hover over any button in the viewer or editor to see its shortcut.
 

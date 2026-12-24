@@ -2,8 +2,15 @@
 
 use std::{env, fs, path::PathBuf};
 
+/// Get the numbers from 1 as resources. Windows shows the first one for the program, so it has to
+/// be the default color.
+const ICONS: [&str; 7] = [
+    "purple", "teal", "ocean", "mint", "amber", "coral", "graphite",
+];
+
 fn main() {
     println!("cargo::rerun-if-changed=assets");
+    println!("cargo::rustc-env=ICONS={}", ICONS.join(","));
     if env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }
@@ -14,10 +21,18 @@ fn main() {
     let version = variable("CARGO_PKG_VERSION");
     let assets = PathBuf::from(variable("CARGO_MANIFEST_DIR")).join("assets");
     let asset = |name: &str| assets.join(name).display().to_string().replace('\\', "/");
+    let icons: String = (1..)
+        .zip(ICONS)
+        .map(|(number, name)| {
+            format!(
+                "{number} ICON \"{}\"\n",
+                asset(&format!("icons/{name}.ico"))
+            )
+        })
+        .collect();
     let resources = format!(
         r#"#pragma code_page(65001)
-1 ICON "{icon}"
-1 24 "{manifest}"
+{icons}1 24 "{manifest}"
 1 VERSIONINFO
 FILEVERSION {numbers},0
 PRODUCTVERSION {numbers},0
@@ -44,7 +59,6 @@ FILETYPE 0x1
   }}
 }}
 "#,
-        icon = asset("vibeimage.ico"),
         manifest = asset("vibeimage.manifest"),
     );
     let script = PathBuf::from(variable("OUT_DIR")).join("vibeimage.rc");

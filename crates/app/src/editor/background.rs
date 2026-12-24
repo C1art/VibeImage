@@ -12,17 +12,15 @@ use std::{
 use compose::Composer;
 use cutout::{Model, PlainOptions, SILUETA, find_on_plain};
 use document::{Effects, Filters, Layer, LayerContent, Mask};
-use egui::{RichText, Ui};
+use egui::Ui;
 use pixels::Coverage;
+use style::dialog_title;
 use update::UpdateError;
 
-use super::{
-    Editor, WorkerEvent,
-    dialog::{Answer, EditorDialog, buttons, cancel_button},
-    widgets::SliderRow,
-};
+use super::{Editor, WorkerEvent, dialog::EditorDialog, widgets::SliderRow};
 use crate::language::tr;
 use crate::tf;
+use crate::ui::parts::{Answer, answer_buttons, hint, single_button};
 
 const MODEL: Model = SILUETA;
 const MEGABYTE: u64 = 1_000_000;
@@ -177,7 +175,7 @@ impl Editor {
         step: &RemovalStep,
         answer: &mut Option<Answer>,
     ) {
-        ui.heading(tr("Remove background"));
+        dialog_title(ui, tr("Remove background"));
         let megabytes = MODEL.bytes / MEGABYTE;
         match step {
             RemovalStep::Choose(problem) => {
@@ -185,7 +183,7 @@ impl Editor {
                 if let Some(problem) = problem {
                     ui.colored_label(ui.visuals().warn_fg_color, problem);
                 }
-                buttons(ui, tr("Remove"), None, answer);
+                answer_buttons(ui, tr("Remove"), None, answer);
             }
             RemovalStep::AskToDownload => {
                 ui.label(tf!(
@@ -195,7 +193,7 @@ impl Editor {
                 ui.label(tr(
                     "It runs on this PC. Your images are never sent anywhere.",
                 ));
-                buttons(ui, tr("Download"), None, answer);
+                answer_buttons(ui, tr("Download"), None, answer);
             }
             RemovalStep::Downloading(bytes) => {
                 ui.label(tr("Downloading the AI model…"));
@@ -205,52 +203,55 @@ impl Editor {
                     size = megabytes
                 );
                 let share = *bytes as f32 / MODEL.bytes as f32;
-                ui.add(egui::ProgressBar::new(share).text(text));
-                cancel_button(ui, answer);
+                ui.add(egui::ProgressBar::new(share).desired_height(8.0));
+                hint(ui, text);
+                single_button(ui, tr("Cancel"), answer);
             }
             RemovalStep::Working => {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(tr("Looking for the background…"));
                 });
-                cancel_button(ui, answer);
+                single_button(ui, tr("Cancel"), answer);
             }
         }
     }
 
     fn show_methods(&mut self, ui: &mut Ui, megabytes: u64) {
+        const METHODS: [RemovalMethod; 2] = [RemovalMethod::Plain, RemovalMethod::Ai];
         let settings = &mut self.settings.removal;
-        let entry = |ui: &mut Ui, method: &mut RemovalMethod, value, name, hint: String| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.radio_value(method, value, RichText::new(name).strong());
-                ui.indent(name, |ui| ui.weak(hint));
-            });
-        };
-        let hint = tr("For plain backgrounds, as in logos and product photos.");
-        entry(
-            ui,
-            &mut settings.method,
-            RemovalMethod::Plain,
-            tr("Simple"),
-            hint.into(),
-        );
-        let hint = tf!(
-            "For photos. Takes a few seconds, and downloads {size} MB the first time.",
-            size = megabytes
-        );
-        entry(ui, &mut settings.method, RemovalMethod::Ai, tr("AI"), hint);
-        if settings.method == RemovalMethod::Plain {
-            ui.separator();
-            let hint = tr("How different the colors may be");
-            SliderRow::percent(tr("Tolerance"), hint, 0.0, DEFAULT_TOLERANCE)
-                .show(ui, &mut settings.plain.tolerance);
-            ui.checkbox(&mut settings.plain.inside, tr("Also inside the picture"))
-                .on_hover_text(tr("Also removes these colors from holes, as in letters"));
+        let picked = METHODS.iter().position(|method| *method == settings.method);
+        if let Some(index) = style::chips(ui, &[tr("Simple"), tr("AI")], picked) {
+            settings.method = METHODS[index];
         }
-        ui.weak(tr(
-            "Nothing is deleted: a mask hides the background, and you can still change it.",
-        ));
+        match settings.method {
+            RemovalMethod::Plain => hint(
+                ui,
+                tr("For plain backgrounds, as in logos and product photos."),
+            ),
+            RemovalMethod::Ai => hint(
+                ui,
+                tf!(
+                    "For photos. Takes a few seconds, and downloads {size} MB the first time.",
+                    size = megabytes
+                ),
+            ),
+        }
+        if settings.method == RemovalMethod::Plain {
+            let explanation = tr("How different the colors may be");
+            SliderRow::percent(tr("Tolerance"), explanation, 0.0, DEFAULT_TOLERANCE)
+                .show(ui, &mut settings.plain.tolerance);
+            style::toggle(
+                ui,
+                &mut settings.plain.inside,
+                tr("Also inside the picture"),
+            )
+            .on_hover_text(tr("Also removes these colors from holes, as in letters"));
+        }
+        hint(
+            ui,
+            tr("Nothing is deleted: a mask hides the background, and you can still change it."),
+        );
     }
 }
 
