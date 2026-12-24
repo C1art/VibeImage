@@ -74,7 +74,9 @@ impl Player {
         }
         match self.frames.try_recv() {
             Ok((frame, delay)) => {
-                self.next_due = Some(now + delay);
+                // Being a little late with one frame must not slow down the whole animation.
+                let due = self.next_due.filter(|due| now - *due < delay);
+                self.next_due = Some(due.unwrap_or(now) + delay);
                 self.frames_shown = self.frames_shown.saturating_add(1);
                 Some(frame)
             }

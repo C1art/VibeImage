@@ -59,8 +59,23 @@ impl Folder {
     }
 
     /// The image `step` places away, wrapping around at the ends.
+    ///
+    /// `path` can also be a file that has been here, but is gone.
     pub fn neighbor(&self, path: &Path, step: isize) -> Option<&Path> {
-        let position = self.position(path)? as isize;
+        let position = match self.position(path) {
+            Some(position) => position as isize,
+            None => {
+                self.images
+                    .first()
+                    .filter(|image| image.parent() == path.parent())?;
+                let own = name(path);
+                let next = self
+                    .images
+                    .partition_point(|image| natural_order(&name(image), &own).is_lt());
+                // Its place is between two images, so the one after it is the first step.
+                next as isize - isize::from(step > 0)
+            }
+        };
         let target = (position + step).rem_euclid(self.images.len() as isize) as usize;
         let neighbor = self.images.get(target)?;
         (!is_same_file(neighbor, path)).then_some(neighbor)
@@ -161,5 +176,22 @@ mod tests {
         assert_eq!(neighbor(-1), Some(Path::new("c.png")));
         assert_eq!(neighbor(3), None);
         assert_eq!(folder.neighbor(Path::new("other/a.png"), 1), None);
+    }
+
+    #[test]
+    fn browsing_goes_on_from_where_a_deleted_file_was() {
+        let folder = Folder {
+            images: ["a.png", "c.png"].map(PathBuf::from).to_vec(),
+        };
+        for (gone, step, expected) in [
+            ("b.png", 1, "c.png"),
+            ("b.png", -1, "a.png"),
+            ("d.png", 1, "a.png"),
+            ("0.png", -1, "c.png"),
+        ] {
+            let neighbor = folder.neighbor(Path::new(gone), step);
+            assert_eq!(neighbor, Some(Path::new(expected)), "{gone} {step}");
+        }
+        assert_eq!(Folder::default().neighbor(Path::new("a.png"), 1), None);
     }
 }

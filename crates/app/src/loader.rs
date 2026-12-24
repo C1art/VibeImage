@@ -1,8 +1,9 @@
 use std::{
-    io,
+    fs, io,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, Weak},
     thread::{self, JoinHandle},
+    time::SystemTime,
 };
 
 use codec::{CodecError, Format, Metadata};
@@ -32,6 +33,8 @@ pub enum AppEvent {
     FolderListed {
         path: PathBuf,
         folder: Folder,
+        /// When the file at `path` was changed last.
+        modified: Option<SystemTime>,
     },
     /// The path was a folder instead of an image.
     FolderOpened {
@@ -59,6 +62,8 @@ pub struct LoadedImage {
     pub format: Format,
     pub metadata: Metadata,
     pub file_size: u64,
+    /// `None` if it isn't known, or there is no file.
+    pub modified: Option<SystemTime>,
     /// Present for animated images only.
     pub player: Option<Player>,
     /// Kept only for images that have no file to read them from again.
@@ -119,7 +124,12 @@ impl Loader {
                 let proxy = proxy.clone();
                 move |path: PathBuf| {
                     let folder = Folder::around(&path);
-                    let _ = proxy.send_event(AppEvent::FolderListed { path, folder });
+                    let modified = modified(&path);
+                    let _ = proxy.send_event(AppEvent::FolderListed {
+                        path,
+                        folder,
+                        modified,
+                    });
                 }
             })?,
         })
@@ -178,7 +188,8 @@ fn preload_worker(
         .name("preload".into())
         .spawn(move || {
             for (path, token) in receiver {
-                if token.strong_count() > 0 {
+                // Holding on to it tells that loading has started.
+                if let Some(_token) = token.upgrade() {
                     load(path);
                 }
             }
@@ -198,7 +209,13 @@ fn file_worker(proxy: EventLoopProxy<AppEvent>) -> io::Result<(Sender<FileJob>, 
     Ok((sender, thread))
 }
 
+fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|file| file.modified()).ok()
+}
+
 fn load_image(path: &Path, gpu: &OnceLock<Gpu>) -> Result<LoadedImage, CodecError> {
+    // Before reading, so that a change in the meantime is noticed later.
+    let modified = modified(path);
     let bytes = codec::read_file(path)?;
     let format = Format::identify(&bytes, path).ok_or(CodecError::UnknownFormat)?;
     let decoded = codec::decode_as(&bytes, format)?;
@@ -211,6 +228,7 @@ fn load_image(path: &Path, gpu: &OnceLock<Gpu>) -> Result<LoadedImage, CodecErro
         format: decoded.format,
         metadata: decoded.metadata,
         file_size,
+        modified,
         pixels: None,
         player: codec::is_animated(&bytes)
             .then(|| Player::start(bytes, Arc::clone(renderer)))

@@ -6,6 +6,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    thread,
+    time::Duration,
 };
 
 use arboard::{Clipboard, ImageData};
@@ -90,11 +92,27 @@ pub fn load_library() -> FileResult {
     FileResult::LibraryLoaded(library.unwrap_or_default())
 }
 
+/// Starts fresh if the library is damaged, but not if it only can't be read right now, because
+/// another window is writing it for example. Saving would then replace everything in it.
+fn load_for_change(folder: &Path) -> Result<Library, LibraryError> {
+    let mut attempts = 5;
+    loop {
+        match Library::load(folder) {
+            Err(LibraryError::Io(_)) if attempts > 1 => {
+                attempts -= 1;
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(LibraryError::Io(error)) => return Err(error.into()),
+            library => return Ok(library.unwrap_or_default()),
+        }
+    }
+}
+
 /// Changes the stored library, keeping what other windows have saved in the meantime.
 pub fn update_library(change: impl FnOnce(&mut Library)) -> FileResult {
     let update = || -> Result<Library, LibraryError> {
         let folder = library::data_folder()?;
-        let mut library = Library::load(&folder).unwrap_or_default();
+        let mut library = load_for_change(&folder)?;
         change(&mut library);
         library.save(&folder)?;
         Ok(library)

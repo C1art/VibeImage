@@ -213,6 +213,7 @@ impl App {
                         format: Format::Png,
                         metadata: Metadata::default(),
                         file_size: 0,
+                        modified: None,
                         player: None,
                         pixels: Some(Arc::new(pixels)),
                     };
@@ -275,7 +276,7 @@ impl App {
         }
     }
 
-    fn on_file_changed(&mut self, path: &Path) {
+    pub(super) fn on_file_changed(&mut self, path: &Path) {
         self.preloaded.remove(path);
         self.thumbnails.forget(path);
         if self.is_current(path) {

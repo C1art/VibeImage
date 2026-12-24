@@ -22,6 +22,7 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Smooth image when zoomed in, or sharp pixels as a setting; always sharp in the editor
 - [x] Rotate and flip, and save the result to the file; JPEG without quality loss
 - [x] Previous and next image in the folder, preloaded
+- [x] Notices when another program changes, adds or deletes images
 - [x] Gallery of a folder, filmstrip and slideshow
 - [x] Convert and resize many images at once
 - [~] Print (`dev`, not tried on Windows)

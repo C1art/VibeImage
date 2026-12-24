@@ -152,9 +152,9 @@ impl Interface {
                     .update_texture(&gpu.device, &gpu.queue, id, delta);
             }
         }
-        self.freed_textures = std::mem::take(&mut output.textures_delta.free)
-            .into_iter()
-            .collect();
+        // Some can be left from a frame that couldn't be drawn.
+        self.freed_textures
+            .extend(std::mem::take(&mut output.textures_delta.free));
         self.pixels_per_point = output.pixels_per_point;
         self.primitives = self
             .context
