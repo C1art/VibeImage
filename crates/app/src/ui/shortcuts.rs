@@ -38,6 +38,7 @@ const VIEWER: [Group; 3] = [
         &[
             (key("Open"), "Ctrl+O"),
             (key("Open in the editor"), "E"),
+            (key("Remove background"), "B"),
             (key("New canvas"), "Ctrl+N"),
             (key("Save rotation"), "Ctrl+S"),
             (key("Copy image"), "Ctrl+C"),

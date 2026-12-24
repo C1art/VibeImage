@@ -2,9 +2,11 @@
 
 mod adjust;
 mod area;
+mod backdrop;
 mod blend;
 mod blur;
 mod composer;
+mod cut;
 mod effects;
 mod layer;
 mod outline;

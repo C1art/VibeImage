@@ -2,8 +2,9 @@
 
 use std::{
     fmt, fs, io,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    thread,
     time::Duration,
 };
 
@@ -14,6 +15,8 @@ use ureq::Agent;
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/C1art/VibeImage/releases/latest";
 const INSTALLER_SUFFIX: &str = "-setup.exe";
+/// How often in a row a download may fail without getting any further.
+const RETRIES: u32 = 2;
 const MAX_INSTALLER_BYTES: u64 = 300 * 1024 * 1024;
 
 /// A release newer than the running app.
@@ -157,51 +160,134 @@ pub struct Download<'a> {
 impl Download<'_> {
     /// Only a complete and correct file ever appears at `path`.
     ///
-    /// `progress` gets the number of bytes so far, and returns whether to go on.
-    pub fn save(&self, path: &Path, progress: impl FnMut(u64) -> bool) -> Result<(), UpdateError> {
+    /// Goes on after interruptions, even those that ended the app. `progress` gets the number of
+    /// bytes so far, and returns whether to go on.
+    pub fn save(
+        &self,
+        path: &Path,
+        mut progress: impl FnMut(u64) -> bool,
+    ) -> Result<(), UpdateError> {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder)?;
         }
-        let mut response = agent().get(self.url).call()?;
-        let body = response.body_mut().with_config().limit(self.max_bytes);
         // Always the same name, so that nothing piles up when the app is closed too early.
         let unfinished = path.with_extension("part");
-        let result = write_verified(body.reader(), &unfinished, self.sha256, progress)
-            .and_then(|()| Ok(fs::rename(&unfinished, path)?));
-        if result.is_err() {
-            let _ = fs::remove_file(&unfinished);
+        let had_some = unfinished.exists();
+        let mut result = self.finish(&unfinished, &mut progress);
+        if had_some && matches!(result, Err(UpdateError::WrongChecksum)) {
+            // It may have been the beginning of another file.
+            fs::remove_file(&unfinished)?;
+            result = self.finish(&unfinished, &mut progress);
         }
-        result
+        match result {
+            Ok(()) => Ok(fs::rename(&unfinished, path)?),
+            Err(error) => {
+                if !is_temporary(&error) {
+                    let _ = fs::remove_file(&unfinished);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn finish(
+        &self,
+        path: &Path,
+        progress: &mut impl FnMut(u64) -> bool,
+    ) -> Result<(), UpdateError> {
+        let mut file = fs::File::options()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(path)?;
+        let mut failures = 0;
+        loop {
+            let before = file.metadata()?.len();
+            let Err(error) = self.fetch(&mut file, before, progress) else {
+                break;
+            };
+            let total = file.metadata()?.len();
+            failures = if total > before { 1 } else { failures + 1 };
+            if !is_temporary(&error) || failures > RETRIES {
+                return Err(error);
+            }
+            thread::sleep(Duration::from_secs(u64::from(failures)));
+            if !progress(total) {
+                return Err(UpdateError::Cancelled);
+            }
+        }
+        file.sync_all()?;
+        file.seek(SeekFrom::Start(0))?;
+        let mut hasher = Sha256::new();
+        io::copy(&mut file, &mut hasher)?;
+        if hexadecimal(&hasher.finalize()) == self.sha256 {
+            Ok(())
+        } else {
+            Err(UpdateError::WrongChecksum)
+        }
+    }
+
+    /// Adds what is missing to `file`, which has the first `start` bytes.
+    fn fetch(
+        &self,
+        file: &mut fs::File,
+        start: u64,
+        progress: &mut impl FnMut(u64) -> bool,
+    ) -> Result<(), UpdateError> {
+        if start >= self.max_bytes {
+            return Ok(());
+        }
+        let mut request = agent().get(self.url);
+        if start > 0 {
+            request = request.header("Range", format!("bytes={start}-"));
+        }
+        let mut response = match request.call() {
+            Ok(response) => response,
+            // There is nothing after what is here already.
+            Err(ureq::Error::StatusCode(416)) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut total = start;
+        if response.status() != 206 {
+            // This is the whole file.
+            file.set_len(0)?;
+            total = 0;
+        }
+        let expected = response
+            .body()
+            .content_length()
+            .map(|length| total.saturating_add(length));
+        let limit = self.max_bytes - total;
+        let mut body = response.body_mut().with_config().limit(limit).reader();
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let length = body.read(&mut buffer).map_err(ureq::Error::from)?;
+            if length == 0 {
+                break;
+            }
+            file.write_all(&buffer[..length])?;
+            total += length as u64;
+            if !progress(total) {
+                return Err(UpdateError::Cancelled);
+            }
+        }
+        if expected.is_some_and(|expected| total < expected) {
+            let error = io::Error::from(io::ErrorKind::UnexpectedEof);
+            return Err(ureq::Error::from(error).into());
+        }
+        Ok(())
     }
 }
 
-fn write_verified(
-    mut source: impl Read,
-    path: &Path,
-    sha256: &str,
-    mut progress: impl FnMut(u64) -> bool,
-) -> Result<(), UpdateError> {
-    let mut file = fs::File::create(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0; 64 * 1024];
-    let mut total = 0;
-    loop {
-        let length = source.read(&mut buffer)?;
-        if length == 0 {
-            break;
-        }
-        hasher.update(&buffer[..length]);
-        file.write_all(&buffer[..length])?;
-        total += length as u64;
-        if !progress(total) {
-            return Err(UpdateError::Cancelled);
-        }
-    }
-    file.sync_all()?;
-    if hexadecimal(&hasher.finalize()) == sha256 {
-        Ok(())
-    } else {
-        Err(UpdateError::WrongChecksum)
+/// Whether trying again could help.
+fn is_temporary(error: &UpdateError) -> bool {
+    let UpdateError::Network(error) = error else {
+        return false;
+    };
+    match &**error {
+        ureq::Error::StatusCode(status) => *status >= 500 || *status == 429,
+        ureq::Error::BodyExceedsLimit(_) | ureq::Error::BadUri(_) => false,
+        _ => true,
     }
 }
 
@@ -219,7 +305,8 @@ fn agent() -> Agent {
         .user_agent("VibeImage")
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(20)))
-        .timeout_recv_body(Some(Duration::from_secs(600)));
+        // Downloads that take longer go on with another request, and so do those that hang.
+        .timeout_recv_body(Some(Duration::from_secs(120)));
     #[cfg(windows)]
     let config = {
         use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -313,6 +400,65 @@ mod tests {
         assert!(matches!(cancelled, Err(UpdateError::Cancelled)));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
         save(5, true).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Answers one request after the other, and returns what was asked for.
+    fn serve_all(answers: Vec<String>) -> (String, thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = thread::spawn(move || {
+            let answer = |answer: String| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0; 4096];
+                let length = stream.read(&mut request).unwrap();
+                let _ = write!(stream, "HTTP/1.1 {answer}");
+                String::from_utf8_lossy(&request[..length]).to_lowercase()
+            };
+            answers.into_iter().map(answer).collect()
+        });
+        (format!("http://{address}/"), requests)
+    }
+
+    #[test]
+    fn interrupted_downloads_go_on_where_they_stopped() {
+        let folder = std::env::temp_dir().join(format!("vibeimage-resume-{}", std::process::id()));
+        let path = folder.join("hello.onnx");
+        let part = folder.join("hello.part");
+        let whole = |length: usize, body: &str| {
+            format!("200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
+        };
+        let rest = |body: &str| whole(body.len(), body).replace("200 OK", "206 Partial Content");
+        let save = |answers: Vec<String>| {
+            let (url, requests) = serve_all(answers);
+            let download = Download {
+                url: &url,
+                sha256: HELLO_SHA256,
+                max_bytes: 5,
+            };
+            let result = download.save(&path, |_| true);
+            (result, requests)
+        };
+
+        let (result, requests) = save(vec![whole(5, "he"), rest("llo")]);
+        result.unwrap();
+        let requests = requests.join().unwrap();
+        assert!(!requests[0].contains("range:"));
+        assert!(requests[1].contains("range: bytes=2-"), "{requests:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"hello");
+
+        // From an earlier run of the app, but from a server that starts over.
+        fs::remove_file(&path).unwrap();
+        fs::write(&part, "hel").unwrap();
+        save(vec![whole(5, "hello")]).0.unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"hello");
+
+        // The beginning of something else.
+        fs::remove_file(&path).unwrap();
+        fs::write(&part, "bye").unwrap();
+        save(vec![rest("lo"), whole(5, "hello")]).0.unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"hello");
+        assert!(!part.exists());
         fs::remove_dir_all(&folder).unwrap();
     }
 

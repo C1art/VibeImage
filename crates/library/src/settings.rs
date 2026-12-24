@@ -52,6 +52,20 @@ pub struct EditorSettings {
     /// File extension of the last export.
     pub export_format: String,
     pub export_quality: u8,
+    pub background_removal: BackgroundRemoval,
+}
+
+/// How the editor finds the background of an image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundRemoval {
+    /// With a large AI model.
+    #[default]
+    Best,
+    /// With a small AI model.
+    Fast,
+    /// By the colors at the edges.
+    Plain,
 }
 
 impl Default for EditorSettings {
@@ -67,6 +81,7 @@ impl Default for EditorSettings {
             snapping: true,
             export_format: "png".into(),
             export_quality: 92,
+            background_removal: BackgroundRemoval::default(),
         }
     }
 }

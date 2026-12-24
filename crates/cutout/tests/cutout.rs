@@ -1,4 +1,4 @@
-use cutout::{PlainOptions, SILUETA, find_on_plain};
+use cutout::{BIREFNET, Model, PlainOptions, Progress, SILUETA, find_on_plain};
 use pixels::{Coverage, PixelBuffer, Rgba8, Size};
 
 const SIDE: u32 = 80;
@@ -77,17 +77,33 @@ fn images_without_subject_or_plain_background_are_left_alone() {
 fn damaged_models_are_errors() {
     let image = ring(|_, _| [255.0; 3]);
     for file in [Vec::new(), b"not a model".to_vec()] {
-        assert!(SILUETA.find_subject(file, &image).is_err());
+        for model in [SILUETA, BIREFNET] {
+            let progress = Progress(&mut |_| true);
+            assert!(model.find_subject(file.clone(), &image, progress).is_err());
+        }
     }
 }
 
+fn find_with(model: Model, image: &PixelBuffer) -> Coverage {
+    let folder = std::env::var_os("VIBEIMAGE_MODELS").unwrap();
+    let path = std::path::Path::new(&folder).join(model.file_name);
+    let mut last = 0.0;
+    let mut progress = |share| {
+        assert!(share >= last && share <= 1.0);
+        last = share;
+        true
+    };
+    let found = model.find_subject(std::fs::read(path).unwrap(), image, Progress(&mut progress));
+    found.unwrap().unwrap()
+}
+
 #[test]
-#[ignore = "needs the model, whose path is taken from VIBEIMAGE_MODEL"]
-fn silueta_finds_the_subject() {
-    let file = std::fs::read(std::env::var_os("VIBEIMAGE_MODEL").unwrap()).unwrap();
-    let found = SILUETA
-        .find_subject(file, &ring(|_, _| [230.0, 240.0, 250.0]))
-        .unwrap()
-        .unwrap();
-    assert!(at(&found, 2, 2) < 20 && at(&found, 20, 40) > 200);
+#[ignore = "needs the models, in the folder that VIBEIMAGE_MODELS names"]
+fn models_find_the_subject() {
+    let image = ring(|_, _| [230.0, 240.0, 250.0]);
+    for model in [SILUETA, BIREFNET] {
+        let found = find_with(model, &image);
+        assert!(at(&found, 2, 2) < 20, "{}", model.file_name);
+        assert!(at(&found, 20, 40) > 200, "{}", model.file_name);
+    }
 }

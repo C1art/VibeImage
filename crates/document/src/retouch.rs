@@ -95,6 +95,17 @@ pub enum CopySource {
     Matching,
 }
 
+/// How the edges of a mask's shape differ from what was found. Lengths are in content pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaskEdges {
+    /// How far they move outward, or inward if negative.
+    pub shift: f32,
+    pub softness: f32,
+    /// Whether soft edges lose the colors of what used to be behind them.
+    pub cleans_colors: bool,
+}
+
 /// Hides parts of a layer. Strokes that paint reveal, strokes that erase hide.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -106,5 +117,7 @@ pub struct Mask {
     /// one of their images.
     #[serde(skip)]
     pub shape: Option<Arc<Coverage>>,
+    /// Changes the shape, but not the strokes.
+    pub edges: MaskEdges,
     pub strokes: Vec<Arc<Stroke>>,
 }

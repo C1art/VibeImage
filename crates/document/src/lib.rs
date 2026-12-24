@@ -18,6 +18,7 @@ pub use layer::{
 };
 pub use project::{PROJECT_EXTENSION, read_project, write_project};
 pub use retouch::{
-    CopySource, CopyStroke, Mask, Obscure, Region, RegionShape, Retouch, Stroke, StrokeMode,
+    CopySource, CopyStroke, Mask, MaskEdges, Obscure, Region, RegionShape, Retouch, Stroke,
+    StrokeMode,
 };
 pub use transform::{Affine, FlipAxis, Point, Transform, normalized};

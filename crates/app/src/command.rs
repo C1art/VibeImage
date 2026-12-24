@@ -21,6 +21,8 @@ pub enum Command {
     Print,
     /// Opens the current image in the editor.
     Edit,
+    /// The same, to remove its background right away.
+    RemoveBackground,
     NewCanvas,
     /// Goes back to the welcome screen.
     CloseFile,
@@ -115,6 +117,7 @@ impl Command {
             Key::Character("h") => Self::FlipHorizontally,
             Key::Character("v") => Self::FlipVertically,
             Key::Character("e") => Self::Edit,
+            Key::Character("b") => Self::RemoveBackground,
             Key::Character("f") => Self::ToggleFullscreen,
             Key::Character("g") => Self::ToggleGallery,
             Key::Character("t") => Self::ToggleFilmstrip,

@@ -186,7 +186,7 @@ impl ToolSettings {
             selector: Selector::Rectangle,
             tolerance: 0.12,
             wand_everywhere: false,
-            removal: RemovalSettings::default(),
+            removal: RemovalSettings::new(saved.background_removal),
             shape: ShapeKind::Rectangle,
             shape_filled: true,
             shape_stroke: f32::from(saved.thickness).clamp(1.0, 500.0),
@@ -257,5 +257,6 @@ pub fn to_save(tools: &ToolSettings, export: &ExportSettings) -> EditorSettings 
         snapping: tools.snaps,
         export_format: file_extension(export.format).into(),
         export_quality: export.quality,
+        background_removal: tools.removal.method,
     }
 }

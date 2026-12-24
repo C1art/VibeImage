@@ -16,12 +16,18 @@ use crate::{
 };
 
 impl App {
-    pub(super) fn edit_shown(&mut self) {
+    pub(super) fn edit_shown(&mut self, removes_background: bool) {
         let Some(shown) = &self.shown else { return };
         let (path, change) = (shown.path.clone(), shown.change());
         let pasted = shown.image.pixels.clone();
-        self.loader
-            .run_file_job(move || Some(files::open_in_editor(&path, change, pasted)));
+        self.loader.run_file_job(move || {
+            Some(files::open_in_editor(
+                &path,
+                change,
+                pasted,
+                removes_background,
+            ))
+        });
     }
 
     pub(super) fn create_canvas(&mut self, size: Size, transparent: bool) {
@@ -38,6 +44,7 @@ impl App {
             document,
             project_path: None,
             metadata: Metadata::default(),
+            removes_background: false,
         });
     }
 
@@ -95,6 +102,11 @@ impl App {
             EditorAction::Close(close) => self.close_editor(close),
             EditorAction::Run(command) => self.run(command),
             EditorAction::AddImages => self.loader.run_file_job(files::pick),
+            EditorAction::PickBackground(layer) => {
+                let session = self.editor_session;
+                self.loader
+                    .run_file_job(move || files::pick_background(session, layer));
+            }
             EditorAction::Paste => self.loader.run_file_job(|| Some(files::paste())),
             EditorAction::Copy(document) => self
                 .loader

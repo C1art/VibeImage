@@ -57,7 +57,9 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Brush and eraser with straight lines, color picker, recent colors
 - [x] Clone tool, and healing of spots and scratches
 - [x] Layer masks, made from a selection or painted with brush and eraser
-- [x] Remove the background with a mask: simple for plain backgrounds, or with AI for photos (Silueta, downloaded on first use after asking, runs on the PC; the download has not been tried on Windows)
+- [x] Remove the background with a mask, also straight from the viewer: with AI (BiRefNet for quality, Silueta for speed; downloaded on first use after asking, run on the PC; not tried on Windows) or simple for plain backgrounds; only inside the selection if there is one
+- [x] Edges of such masks can be moved, softened and cleaned from the old background's colors; the brush shows hidden parts while bringing them back
+- [x] New background behind a masked layer: a color, an image, or the old one blurred
 
 ## App and release
 

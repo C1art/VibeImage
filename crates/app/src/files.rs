@@ -51,6 +51,13 @@ pub enum FileResult {
         name: String,
         image: Arc<PixelBuffer>,
     },
+    /// An image to put behind a layer of the open editor.
+    BackgroundReady {
+        session: u64,
+        layer: LayerId,
+        name: String,
+        image: Arc<PixelBuffer>,
+    },
     ProjectSaved {
         /// The editor that asked for it.
         session: u64,
@@ -244,6 +251,7 @@ pub fn open_project(path: PathBuf) -> FileResult {
             document,
             project_path: Some(path),
             metadata: Metadata::default(),
+            removes_background: false,
         })),
         Err(reason) => FileResult::Notice(tf!("Can't open the project: {reason}", reason = reason)),
     }
@@ -254,6 +262,7 @@ pub fn open_in_editor(
     path: &Path,
     change: Reorientation,
     pasted: Option<Arc<PixelBuffer>>,
+    removes_background: bool,
 ) -> FileResult {
     let image = match pasted {
         Some(pixels) => Ok((pixels, Metadata::default())),
@@ -273,6 +282,7 @@ pub fn open_in_editor(
                 name,
                 project_path: None,
                 metadata,
+                removes_background,
             }))
         }
         Err(error) => FileResult::Notice(tf!("Can't edit this image: {error}", error = error)),
@@ -287,6 +297,20 @@ pub fn open_layer(path: &Path) -> FileResult {
         },
         Err(error) => FileResult::Notice(tf!("Can't add this image: {error}", error = error)),
     }
+}
+
+/// Asks for an image to put behind `layer`. `None` if the user cancels.
+pub fn pick_background(session: u64, layer: LayerId) -> Option<FileResult> {
+    let path = platform::pick_image()?;
+    Some(match open_layer(&path) {
+        FileResult::LayerReady { name, image } => FileResult::BackgroundReady {
+            session,
+            layer,
+            name,
+            image,
+        },
+        problem => problem,
+    })
 }
 
 /// Asks for a path unless there is one already. `None` if the user cancels.
