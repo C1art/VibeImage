@@ -12,4 +12,5 @@ fast_image_resize.workspace = true
 pixels.workspace = true
 rayon.workspace = true
 rten.workspace = true
+rten-gemm.workspace = true
 rten-tensor.workspace = true

@@ -62,7 +62,21 @@ pub(crate) struct Sampler<'a> {
     scale_y: f32,
 }
 
-impl Sampler<'_> {
+impl<'a> Sampler<'a> {
+    /// The pixels of one row in full size. `None` if only a smaller version is at hand.
+    ///
+    /// Empty outside of the image.
+    pub fn unscaled_row(&self, y: i64) -> Option<&'a [[u8; 4]]> {
+        if self.scale_x != 1.0 || self.scale_y != 1.0 {
+            return None;
+        }
+        let width = self.width as usize;
+        let row = usize::try_from(y)
+            .ok()
+            .filter(|y| *y < self.height as usize);
+        Some(row.map_or(&[], |y| &self.pixels[y * width..][..width]))
+    }
+
     /// Interpolated color at a position in full size pixels; transparent outside.
     pub fn sample(&self, x: f32, y: f32) -> Premultiplied {
         let x = x * self.scale_x - 0.5;

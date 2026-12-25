@@ -1,5 +1,3 @@
-use std::ops::Range;
-
 use document::{Mask, Obscure, Point, Region, Retouch, Stroke, StrokeMode};
 use pixels::{BufferError, Coverage, PixelBuffer, Rgba8, Size};
 use rayon::prelude::*;
@@ -115,26 +113,24 @@ fn scaled_region(region: &Region, scale: Point) -> Region {
     }
 }
 
-/// `origin` is where the image starts within the content, whose size is `content` after having
-/// been multiplied by `scale`.
-pub(crate) fn apply_mask(
-    image: &mut PixelBuffer,
+/// How much of every pixel a mask shows, for a part of the content that starts at `origin`.
+///
+/// `shape` is as large as the content after that has been multiplied by `scale`.
+pub(crate) fn visibility(
     mask: &Mask,
-    content: Size,
+    shape: Option<&Coverage>,
+    area: PixelArea,
     scale: Point,
-    origin: Point,
-) {
-    let is_plain = mask.strokes.is_empty() && mask.shape.is_none();
-    if !mask.enabled || (is_plain && !mask.starts_hidden) {
-        return;
-    }
-    let mut visibility = match &mask.shape {
-        Some(shape) => stretched(shape, content, image.size(), origin),
+) -> Vec<f32> {
+    let size = area.size();
+    let mut visibility = match shape {
+        Some(shape) => part_of(shape, area),
         None => {
             let start = if mask.starts_hidden { 0.0 } else { 1.0 };
-            vec![start; image.pixels().len()]
+            vec![start; size.width as usize * size.height as usize]
         }
     };
+    let origin = Point::new(area.left as f32, area.top as f32);
     for stroke in &mask.strokes {
         let target = match stroke.mode {
             StrokeMode::Paint => 1.0,
@@ -143,53 +139,62 @@ pub(crate) fn apply_mask(
         let strength = f32::from(stroke.color.0[3]) / 255.0;
         cover(
             &placed_stroke(stroke, scale, origin),
-            image.size(),
+            size,
             &mut visibility,
             |value, coverage| {
                 *value += (target - *value) * coverage * strength;
             },
         );
     }
+    visibility
+}
+
+/// Around the shape, its edges go on.
+fn part_of(shape: &Coverage, area: PixelArea) -> Vec<f32> {
+    let clamped = |start: i32, end: i32, length: u32| {
+        (start..end).map(move |position| position.clamp(0, length as i32 - 1) as usize)
+    };
+    let size = shape.size();
+    clamped(area.top, area.bottom, size.height)
+        .flat_map(|y| {
+            let row = &shape.values()[y * size.width as usize..][..size.width as usize];
+            clamped(area.left, area.right, size.width).map(move |x| f32::from(row[x]) / 255.0)
+        })
+        .collect()
+}
+
+/// Strokes that reveal also bring back the colors that cleaning the edges has replaced.
+pub(crate) fn restore_colors(
+    image: &mut PixelBuffer,
+    original: &PixelBuffer,
+    shape: &Coverage,
+    area: PixelArea,
+    visibility: &[f32],
+) {
+    image
+        .pixels_mut()
+        .par_iter_mut()
+        .zip(original.pixels())
+        .zip(part_of(shape, area))
+        .zip(visibility)
+        .for_each(|(((pixel, original), before), now)| {
+            if *now > before {
+                // Everything, both for what is fully visible now and what was fully hidden.
+                let share = ((now - before) / (1.0 - before)).max((now - before) / now);
+                for (channel, original) in pixel.iter_mut().zip(original) {
+                    let value = f32::from(*channel);
+                    *channel = (value + (f32::from(*original) - value) * share + 0.5) as u8;
+                }
+            }
+        });
+}
+
+pub(crate) fn hide(image: &mut PixelBuffer, visibility: &[f32]) {
     image
         .pixels_mut()
         .par_iter_mut()
         .zip(visibility)
-        .for_each(|(pixel, visibility)| pixel[3] = scale_alpha(pixel[3], visibility));
-}
-
-/// The part of `shape`, stretched to the size of the content, that an image of `size` at `origin`
-/// covers. Every pixel gets the average of what it stands for.
-fn stretched(shape: &Coverage, content: Size, size: Size, origin: Point) -> Vec<f32> {
-    let spans = |length: u32, origin: f32, content: u32, available: u32| -> Vec<Range<usize>> {
-        let ratio = f64::from(available) / f64::from(content.max(1));
-        let last = available.saturating_sub(1) as usize;
-        (0..length)
-            .map(|index| {
-                let start = f64::from(index) + f64::from(origin);
-                let first = ((start * ratio + 1e-3) as usize).min(last);
-                let end = ((start + 1.0) * ratio - 1e-3).ceil() as usize;
-                first..end.clamp(first + 1, last + 1)
-            })
-            .collect()
-    };
-    let columns = spans(size.width, origin.x, content.width, shape.size().width);
-    let rows = spans(size.height, origin.y, content.height, shape.size().height);
-    let stride = shape.size().width as usize;
-    let mut result = vec![0.0; size.width as usize * size.height as usize];
-    result
-        .par_chunks_mut(size.width.max(1) as usize)
-        .zip(rows)
-        .for_each(|(target, rows)| {
-            for (target, columns) in target.iter_mut().zip(&columns) {
-                let sum: u32 = rows
-                    .clone()
-                    .flat_map(|row| &shape.values()[row * stride..][columns.clone()])
-                    .map(|value| u32::from(*value))
-                    .sum();
-                *target = sum as f32 / (rows.len() * columns.len() * 255) as f32;
-            }
-        });
-    result
+        .for_each(|(pixel, visibility)| pixel[3] = scale_alpha(pixel[3], *visibility));
 }
 
 fn apply_stroke(image: &mut PixelBuffer, stroke: &Stroke) {

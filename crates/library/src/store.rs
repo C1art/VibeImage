@@ -73,12 +73,12 @@ impl Library {
     /// Starts fresh when nothing was saved yet.
     pub fn load(folder: &Path) -> Result<Self, LibraryError> {
         let path = folder.join(FILE_NAME);
-        let text = match fs::read_to_string(&path) {
+        let text = match fs::read(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(error) => return Err(error.into()),
         };
-        match serde_json::from_str(&text) {
+        match serde_json::from_slice(&text) {
             Ok(library) => Ok(library),
             Err(error) => {
                 // Keep the unreadable file, since the next save would replace it.
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn unreadable_file_is_kept_aside() {
         let folder = TempFolder::new("broken");
-        fs::write(folder.0.join(FILE_NAME), "{ broken").unwrap();
+        fs::write(folder.0.join(FILE_NAME), b"{ broken \xff").unwrap();
         assert!(Library::load(&folder.0).is_err());
         assert!(folder.0.join("library.json.bad").exists());
         assert_eq!(Library::load(&folder.0).unwrap(), Library::default());

@@ -2,6 +2,7 @@ use std::{borrow::Cow, sync::OnceLock};
 
 use bytemuck::{Pod, Zeroable};
 use pixels::{PixelBuffer, Size};
+use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
 use crate::{
@@ -9,6 +10,7 @@ use crate::{
     view::{ImageView, ViewUniform},
 };
 
+const PIXELS_PER_JOB: usize = 64 * 1024;
 const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Pipelines shared by all images.
@@ -434,13 +436,17 @@ fn premultiply(image: &PixelBuffer) -> Cow<'_, [u8]> {
     if image.is_opaque() {
         return Cow::Borrowed(image.as_bytes());
     }
-    let premultiplied = image
-        .pixels()
-        .iter()
-        .flat_map(|&[r, g, b, alpha]| {
-            let scale = |channel: u8| ((u32::from(channel) * u32::from(alpha) + 127) / 255) as u8;
-            [scale(r), scale(g), scale(b), alpha]
-        })
-        .collect();
+    let mut premultiplied = image.as_bytes().to_vec();
+    premultiplied
+        .as_chunks_mut::<4>()
+        .0
+        .par_chunks_mut(PIXELS_PER_JOB)
+        .flatten_iter()
+        .for_each(|pixel| {
+            let alpha = u32::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
+            }
+        });
     Cow::Owned(premultiplied)
 }

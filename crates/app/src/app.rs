@@ -69,10 +69,8 @@ struct Shown {
 /// An image next to the current one.
 enum Preloaded {
     /// Dropping the token cancels loading that hasn't started yet.
-    Waiting {
-        _token: Arc<()>,
-    },
-    Ready(LoadedImage),
+    Waiting(Arc<()>),
+    Ready(Box<LoadedImage>),
 }
 
 pub struct App {
@@ -209,13 +207,19 @@ impl App {
             return;
         }
         self.gallery = None;
-        self.requested = Some(path.clone());
+        let previous = self.requested.replace(path.clone());
+        if previous.as_ref() != Some(&path) && self.is_shown(&path) {
+            // Back to it before the one that was asked for next has arrived.
+            self.preload_neighbors();
+            return;
+        }
         match self.preloaded.remove(&path) {
-            Some(Preloaded::Ready(image)) => self.show(path, image, true),
-            Some(waiting) => {
-                self.preloaded.insert(path, waiting);
+            Some(Preloaded::Ready(image)) => self.show(path, *image, true),
+            Some(Preloaded::Waiting(token)) if Arc::strong_count(&token) > 1 => {
+                self.preloaded.insert(path, Preloaded::Waiting(token));
             }
-            None => self.loader.load(&path),
+            // There is no reason to wait until other neighbors are done.
+            _ => self.loader.load(&path),
         }
     }
 
@@ -241,7 +245,7 @@ impl App {
             && !self.is_shown(&replaced.path)
         {
             self.preloaded
-                .insert(replaced.path, Preloaded::Ready(replaced.image));
+                .insert(replaced.path, Preloaded::Ready(Box::new(replaced.image)));
         }
         self.error = None;
         self.preload_neighbors();
@@ -318,8 +322,7 @@ impl App {
             if !self.preloaded.contains_key(&path) {
                 let token = Arc::new(());
                 self.loader.preload(&path, Arc::downgrade(&token));
-                self.preloaded
-                    .insert(path, Preloaded::Waiting { _token: token });
+                self.preloaded.insert(path, Preloaded::Waiting(token));
             }
         }
     }
@@ -370,6 +373,12 @@ impl App {
             }
         }
         self.request_redraw();
+    }
+
+    fn is_minimized(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|window| window.is_minimized() == Some(true))
     }
 
     fn is_fullscreen(&self) -> bool {
@@ -679,7 +688,7 @@ impl ApplicationHandler<AppEvent> for App {
                         }
                     }
                 } else if let (Some(waiting), Ok(image)) = (self.preloaded.get_mut(&path), result) {
-                    *waiting = Preloaded::Ready(image);
+                    *waiting = Preloaded::Ready(Box::new(image));
                 } else {
                     // Failed or outdated; if the user goes there, it is loaded again.
                     self.preloaded.remove(&path);
@@ -705,13 +714,22 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Converted(progress) => self.on_converted(progress),
             AppEvent::FileTask(result) => self.on_file_result(result),
             AppEvent::HandedOver(path) => self.on_handed_over(path),
-            AppEvent::FolderListed { path, folder } => {
+            AppEvent::FolderListed {
+                path,
+                folder,
+                modified,
+            } => {
                 if self.requested.as_ref() == Some(&path) {
                     self.folder = folder;
                     if let Some(gallery) = &mut self.gallery {
                         *gallery = Gallery::new(self.folder.position(&path).unwrap_or(0));
                     }
                     self.preload_neighbors();
+                    let known = self.shown.as_ref().filter(|shown| shown.path == path);
+                    let known = known.and_then(|shown| shown.image.modified);
+                    if known.is_some() && modified.is_some() && known != modified {
+                        self.on_file_changed(&path);
+                    }
                 }
             }
         }
@@ -760,6 +778,16 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 self.request_redraw();
             }
+            // Other programs may have changed something in the meantime.
+            WindowEvent::Focused(true) if self.editor.is_none() && self.gallery.is_none() => {
+                if let Some(path) = self.requested.as_ref().filter(|_| self.folder.len() > 0) {
+                    self.loader.list_folder(path);
+                    if self.error.is_some() {
+                        // It may not have been completely written yet.
+                        self.loader.load(path);
+                    }
+                }
+            }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::DroppedFile(path) => self.open_or_add(path),
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
@@ -786,7 +814,7 @@ impl ApplicationHandler<AppEvent> for App {
         let animation = self
             .shown
             .as_ref()
-            .filter(|_| self.editor.is_none() && self.gallery.is_none())
+            .filter(|_| self.editor.is_none() && self.gallery.is_none() && !self.is_minimized())
             .and_then(|shown| shown.image.player.as_ref()?.next_wake());
         self.track_window();
         self.advance_slideshow();

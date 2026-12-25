@@ -10,6 +10,7 @@ mod dialog;
 mod geometry;
 mod keys;
 mod layers;
+mod mask;
 mod overlay;
 mod paint;
 mod properties;
@@ -62,6 +63,8 @@ pub enum EditorAction {
     },
     Export(ExportSettings),
     AddImages,
+    /// An image to put behind this layer.
+    PickBackground(LayerId),
     Paste,
     /// Copies the whole canvas of a document.
     Copy(Box<Document>),
@@ -92,6 +95,16 @@ pub struct EditorSource {
     /// Set when this was opened from a project file.
     pub project_path: Option<PathBuf>,
     pub metadata: Metadata,
+    /// Whether removing the background is the first thing to do.
+    pub removes_background: bool,
+}
+
+/// What the user will want to change next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WantedSettings {
+    /// Such as the color of a shape, which comes first.
+    Content,
+    Mask,
 }
 
 pub struct Editor {
@@ -102,8 +115,8 @@ pub struct Editor {
     saved: Document,
     /// Goes up with every change, so results can be matched to the document they belong to.
     revision: u64,
-    /// Revision, scale and area of the last preview that was asked for.
-    requested: Option<(u64, f32, PixelArea)>,
+    /// Revision, scale, area and revealed layer of the last preview that was asked for.
+    requested: Option<(u64, f32, PixelArea, Option<LayerId>)>,
     worker: PreviewWorker,
     /// For other threads that work for the editor.
     report: Arc<dyn Fn(WorkerEvent) + Send + Sync>,
@@ -133,6 +146,10 @@ pub struct Editor {
     settings: ToolSettings,
     export: ExportSettings,
     paints_mask: bool,
+    /// Whether the brush shows what the mask hides.
+    reveals_hidden: bool,
+    /// Set when some settings of the selected layer should come into view.
+    wanted_settings: Option<WantedSettings>,
     drag: Option<Drag>,
     /// Revision when the drag began, for cancelling it.
     drag_revision: u64,
@@ -191,13 +208,15 @@ impl Editor {
             settings: ToolSettings::restore(saved),
             export: ExportSettings::restore(saved),
             paints_mask: false,
+            reveals_hidden: true,
+            wanted_settings: None,
             drag: None,
             drag_revision: 0,
             stroke_end: None,
             crop: None,
             straighten: 0.0,
             guides: (None, None),
-            dialog: None,
+            dialog: source.removes_background.then(background::removal_dialog),
             copied_from: None,
             renaming: None,
             focus_text: false,
@@ -265,6 +284,10 @@ impl Editor {
             }
             WorkerEvent::TonalRange(id, range) => {
                 self.finish_auto_levels(id, range);
+                None
+            }
+            WorkerEvent::Backdrop(id, image) => {
+                self.add_blurred_background(id, image);
                 None
             }
             WorkerEvent::Removal { cancelled, event } => {
@@ -388,17 +411,23 @@ impl Editor {
             .find(|scale| *scale >= needed)
             .unwrap_or(1.0);
         let visible = self.visible_area(scale);
-        let is_enough = self
-            .requested
-            .is_some_and(|(revision, requested_scale, area)| {
-                (revision, requested_scale) == (self.revision, scale) && area.contains(visible)
-            });
+        let revealed = self.revealed_layer();
+        let is_enough =
+            self.requested
+                .is_some_and(|(revision, requested_scale, area, was_revealed)| {
+                    (revision, requested_scale, was_revealed) == (self.revision, scale, revealed)
+                        && area.contains(visible)
+                });
         if is_enough {
             return;
         }
         let mut document = self.document().clone();
         let area = area_to_compose(compose::scaled_canvas(&document, scale), visible);
-        self.requested = Some((self.revision, scale, area));
+        self.requested = Some((self.revision, scale, area, revealed));
+        if let Some(layer) = revealed.and_then(|id| document.layer_mut(id)) {
+            // They would go around the hidden parts as well.
+            layer.effects = document::Effects::default();
+        }
         if self.crop.is_some() && self.straighten != 0.0 {
             document.straighten(self.straighten.to_radians());
         }
@@ -406,6 +435,7 @@ impl Editor {
             document,
             scale,
             area,
+            revealed,
         });
     }
 

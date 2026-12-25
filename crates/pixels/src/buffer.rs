@@ -1,10 +1,16 @@
 use std::fmt;
 
+use rayon::prelude::*;
+
 use crate::{QuarterTurn, Size};
 
 /// sRGB color with straight alpha.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Rgba8(pub [u8; 4]);
+
+/// Images are turned in squares of this size, because walking down whole columns would miss the
+/// processor's cache at every step.
+const BLOCK: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BufferError {
@@ -66,6 +72,29 @@ impl PixelBuffer {
         Ok(Self { size, data })
     }
 
+    /// Opaque pixels from red, green and blue.
+    pub fn from_rgb(size: Size, data: &[u8]) -> Result<Self, BufferError> {
+        let expected = size.rgba_len().ok_or(BufferError::TooLarge(size))? / 4 * 3;
+        if data.len() != expected {
+            return Err(BufferError::LengthMismatch {
+                expected,
+                actual: data.len(),
+            });
+        }
+        let mut image = Self::filled(size, Rgba8::default())?;
+        let row = (size.width as usize).max(1);
+        image
+            .pixels_mut()
+            .par_chunks_mut(row)
+            .zip(data.as_chunks().0.par_chunks(row))
+            .for_each(|(target, source)| {
+                for (target, &[r, g, b]) in target.iter_mut().zip(source) {
+                    *target = [r, g, b, u8::MAX];
+                }
+            });
+        Ok(image)
+    }
+
     pub const fn size(&self) -> Size {
         self.size
     }
@@ -96,7 +125,9 @@ impl PixelBuffer {
     }
 
     pub fn is_opaque(&self) -> bool {
-        self.pixels().iter().all(|pixel| pixel[3] == u8::MAX)
+        self.pixels()
+            .par_chunks(BLOCK * BLOCK)
+            .all(|pixels| pixels.iter().all(|pixel| pixel[3] == u8::MAX))
     }
 
     pub fn rotated(&self, turn: QuarterTurn) -> Self {
@@ -123,16 +154,26 @@ impl PixelBuffer {
     }
 
     /// Builds an image of `size` by looking up, for every target position, its source position.
-    fn remapped(&self, size: Size, source: impl Fn(usize, usize) -> (usize, usize)) -> Self {
+    fn remapped(&self, size: Size, source: impl Fn(usize, usize) -> (usize, usize) + Sync) -> Self {
         let pixels = self.pixels();
         let stride = self.size.width as usize;
-        let mut data = Vec::with_capacity(self.data.len());
-        for y in 0..size.height as usize {
-            for x in 0..size.width as usize {
-                let (sx, sy) = source(x, y);
-                data.extend_from_slice(&pixels[sy * stride + sx]);
-            }
-        }
+        let mut data = vec![0; self.data.len()];
+        let width = size.width as usize;
+        data.as_chunks_mut::<4>()
+            .0
+            .par_chunks_mut((width * BLOCK).max(1))
+            .enumerate()
+            .for_each(|(strip, target)| {
+                for left in (0..width).step_by(BLOCK) {
+                    let right = (left + BLOCK).min(width);
+                    for (row, target) in target.chunks_mut(width).enumerate() {
+                        for (x, target) in (left..right).zip(&mut target[left..right]) {
+                            let (sx, sy) = source(x, strip * BLOCK + row);
+                            *target = pixels[sy * stride + sx];
+                        }
+                    }
+                }
+            });
         Self { size, data }
     }
 }

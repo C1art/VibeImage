@@ -243,14 +243,16 @@ impl Editor {
             // Details smaller than a screen pixel would only cost time.
             line.dedup_by(|a, b| a.distance(*b) < 1.0);
             line.extend(line.first().copied());
-            // Black under white dashes is visible on any image.
-            painter.add(egui::Shape::line(line.clone(), (1.0, Color32::BLACK)));
-            painter.extend(egui::Shape::dashed_line(
-                &line,
-                (1.0, Color32::WHITE),
-                5.0,
-                5.0,
-            ));
+            for part in visible_parts(&line, self.canvas_rect) {
+                // Black under white dashes is visible on any image.
+                painter.add(egui::Shape::line(part.to_vec(), (1.0, Color32::BLACK)));
+                painter.extend(egui::Shape::dashed_line(
+                    part,
+                    (1.0, Color32::WHITE),
+                    5.0,
+                    5.0,
+                ));
+            }
         }
     }
 
@@ -310,6 +312,26 @@ impl Editor {
     }
 }
 
+/// Leaves out what is outside of `view`, or a zoomed-in outline would need millions of dashes.
+fn visible_parts(line: &[Pos2], view: Rect) -> impl Iterator<Item = &[Pos2]> {
+    let is_visible = move |a: Pos2, b: Pos2| view.expand(1.0).intersects(Rect::from_two_pos(a, b));
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        while let Some([a, b]) = line.get(start..start + 2) {
+            if is_visible(*a, *b) {
+                let first = start;
+                let hidden = line[start..]
+                    .windows(2)
+                    .position(|pair| !is_visible(pair[0], pair[1]));
+                start = hidden.map_or(line.len(), |hidden| start + hidden);
+                return Some(&line[first..(start + 1).min(line.len())]);
+            }
+            start += 1;
+        }
+        None
+    })
+}
+
 fn paint_handle(painter: &egui::Painter, position: Pos2) {
     painter.rect(
         Rect::from_center_size(position, Vec2::splat(8.0)),
@@ -350,5 +372,27 @@ fn resize_cursor((x, y): (f32, f32), rotation: f32) -> CursorIcon {
         1 => CursorIcon::ResizeNwSe,
         2 => CursorIcon::ResizeVertical,
         _ => CursorIcon::ResizeNeSw,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_visible_parts_of_an_outline_are_drawn() {
+        let view = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
+        let line = [
+            (50.0, 50.0),
+            (50.0, 300.0),
+            (300.0, 300.0),
+            (300.0, 50.0),
+            (50.0, 50.0),
+        ]
+        .map(Pos2::from);
+        let parts: Vec<&[Pos2]> = visible_parts(&line, view).collect();
+        assert_eq!(parts, [&line[..2], &line[3..]]);
+        assert_eq!(visible_parts(&line[1..4], view).count(), 0);
+        assert_eq!(visible_parts(&line[..1], view).count(), 0);
     }
 }

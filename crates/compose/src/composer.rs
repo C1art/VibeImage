@@ -6,7 +6,7 @@ use rayon::prelude::*;
 
 use crate::{
     PixelArea,
-    blend::{Premultiplied, blend, unpremultiply},
+    blend::{Premultiplied, blend, premultiply, unpremultiply},
     layer::{CachedLayer, Finished},
     raster::{Raster, Sampler},
     text::TextRenderer,
@@ -17,6 +17,8 @@ use crate::{
 pub struct Composer {
     text: Option<TextRenderer>,
     layers: HashMap<LayerId, CachedLayer>,
+    /// Shows faintly what the mask of this layer hides, for painting on that mask.
+    pub revealed: Option<LayerId>,
 }
 
 impl fmt::Debug for Composer {
@@ -138,6 +140,7 @@ impl Composer {
             if !layer.visible || layer.opacity <= 0.0 {
                 continue;
             }
+            let is_revealed = self.revealed == Some(layer.id());
             let entry = cached(&mut self.layers, layer);
             let placing = placing(layer, entry, scale, area, quality, &mut self.text)?;
             let needed = match quality {
@@ -149,7 +152,9 @@ impl Composer {
                     Some(needed)
                 }
             };
-            if let Some(finished) = entry.finish(layer, placing.level, needed, &mut self.text)? {
+            if let Some(finished) =
+                entry.finish(layer, is_revealed, placing.level, needed, &mut self.text)?
+            {
                 let scale = placing.to_target.mean_scale();
                 finished.raster.prepare(scale);
                 if let Some(shadow) = &mut finished.shadow {
@@ -310,6 +315,12 @@ fn place<'a>(
 impl Placed<'_> {
     fn blend_row(&self, y: usize, row: &mut [Premultiplied]) {
         let inverse = self.to_content;
+        if let Some((left, top)) = inverse.whole_offset()
+            && let Some(source) = self.sampler.unscaled_row(y as i64 + top)
+        {
+            self.blend_unscaled(source, left, row);
+            return;
+        }
         let y = y as f32 + 0.5;
         for x in self.columns.clone() {
             let position = inverse.apply(Point::new(x as f32 + 0.5, y));
@@ -317,6 +328,26 @@ impl Placed<'_> {
             if color[3] > 0.0 {
                 let color = color.map(|channel| channel * self.opacity);
                 row[x] = blend(self.blend, row[x], color);
+            }
+        }
+    }
+
+    /// Images are mostly looked at and saved without being scaled or turned, so this is worth it.
+    fn blend_unscaled(&self, source: &[[u8; 4]], left: i64, row: &mut [Premultiplied]) {
+        // The columns of the target that have a pixel in the source.
+        let clamped = |x: i64| x.clamp(0, row.len() as i64) as usize;
+        let (start, end) = (clamped(-left), clamped(source.len() as i64 - left));
+        if start >= end {
+            return;
+        }
+        let source = &source[(start as i64 + left) as usize..];
+        let is_plain = self.blend == BlendMode::Normal && self.opacity >= 1.0;
+        for (target, pixel) in row[start..end].iter_mut().zip(source) {
+            if is_plain && pixel[3] == u8::MAX {
+                *target = premultiply(*pixel);
+            } else if pixel[3] > 0 {
+                let color = premultiply(*pixel).map(|channel| channel * self.opacity);
+                *target = blend(self.blend, *target, color);
             }
         }
     }

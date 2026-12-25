@@ -33,6 +33,7 @@ mod system {
         Win32::{
             Foundation::{HWND, RECT},
             Globalization::GetUserDefaultLocaleName,
+            System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
             UI::{
                 Shell::ShellExecuteW,
                 WindowsAndMessaging::{
@@ -195,6 +196,17 @@ mod system {
         String::from_utf16_lossy(&name[..length.min(name.len())])
     }
 
+    /// How many bytes programs can still get. `None` if that isn't known.
+    pub fn free_memory() -> Option<u64> {
+        let mut status = MEMORYSTATUSEX {
+            dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+            ..MEMORYSTATUSEX::default()
+        };
+        // SAFETY: The structure is valid for writing and says how large it is.
+        unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
+        Some(status.ullAvailPageFile)
+    }
+
     /// Opens the system's print dialog for an image file.
     pub fn print(path: &Path) -> Result<(), String> {
         let path = HSTRING::from(path.as_os_str());
@@ -266,6 +278,10 @@ mod system {
         std::env::var("LANG").unwrap_or_default()
     }
 
+    pub fn free_memory() -> Option<u64> {
+        None
+    }
+
     pub fn print(_: &Path) -> Result<(), String> {
         Err("only available on Windows".into())
     }
@@ -280,9 +296,9 @@ mod system {
 }
 
 pub use system::{
-    choose_save_path, language, move_to_recycle_bin, open_url, other_windows, pick_image, print,
-    run_installer, set_dialog_owner, set_icon, set_shell_icon, show_error, show_in_folder,
-    with_icon,
+    choose_save_path, free_memory, language, move_to_recycle_bin, open_url, other_windows,
+    pick_image, print, run_installer, set_dialog_owner, set_icon, set_shell_icon, show_error,
+    show_in_folder, with_icon,
 };
 
 #[cfg(test)]

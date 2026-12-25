@@ -22,6 +22,7 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Smooth image when zoomed in, or sharp pixels as a setting; always sharp in the editor
 - [x] Rotate and flip, and save the result to the file; JPEG without quality loss
 - [x] Previous and next image in the folder, preloaded
+- [x] Notices when another program changes, adds or deletes images
 - [x] Gallery of a folder, filmstrip and slideshow
 - [x] Convert and resize many images at once
 - [~] Print (`dev`, not tried on Windows)
@@ -57,7 +58,9 @@ Items marked "not tried on Windows" are written and compile for Windows, but nob
 - [x] Brush and eraser with straight lines, color picker, recent colors
 - [x] Clone tool, and healing of spots and scratches
 - [x] Layer masks, made from a selection or painted with brush and eraser
-- [x] Remove the background with a mask: simple for plain backgrounds, or with AI for photos (Silueta, downloaded on first use after asking, runs on the PC; the download has not been tried on Windows)
+- [x] Remove the background with a mask, also straight from the viewer: with AI (BiRefNet for quality, Silueta for speed; downloaded on first use after asking, run on the PC; not tried on Windows) or simple for plain backgrounds; only inside the selection if there is one
+- [x] Edges of such masks can be moved, softened and cleaned from the old background's colors; the brush shows hidden parts while bringing them back
+- [x] New background behind a masked layer: a color, an image, or the old one blurred
 
 ## App and release
 

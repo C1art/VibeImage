@@ -216,7 +216,8 @@ impl App {
             let folder = env::temp_dir().join("VibeImage");
             let mut reported = 0;
             let result = update::download(&update, &folder, |bytes| {
-                if bytes - reported >= update.size / 100 {
+                // It starts over if going on after an interruption isn't possible.
+                if bytes.abs_diff(reported) >= update.size / 100 {
                     reported = bytes;
                     report(FileResult::UpdateProgress(bytes));
                 }

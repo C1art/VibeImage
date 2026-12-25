@@ -6,6 +6,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    thread,
+    time::Duration,
 };
 
 use arboard::{Clipboard, ImageData};
@@ -51,6 +53,13 @@ pub enum FileResult {
         name: String,
         image: Arc<PixelBuffer>,
     },
+    /// An image to put behind a layer of the open editor.
+    BackgroundReady {
+        session: u64,
+        layer: LayerId,
+        name: String,
+        image: Arc<PixelBuffer>,
+    },
     ProjectSaved {
         /// The editor that asked for it.
         session: u64,
@@ -83,11 +92,27 @@ pub fn load_library() -> FileResult {
     FileResult::LibraryLoaded(library.unwrap_or_default())
 }
 
+/// Starts fresh if the library is damaged, but not if it only can't be read right now, because
+/// another window is writing it for example. Saving would then replace everything in it.
+fn load_for_change(folder: &Path) -> Result<Library, LibraryError> {
+    let mut attempts = 5;
+    loop {
+        match Library::load(folder) {
+            Err(LibraryError::Io(_)) if attempts > 1 => {
+                attempts -= 1;
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(LibraryError::Io(error)) => return Err(error.into()),
+            library => return Ok(library.unwrap_or_default()),
+        }
+    }
+}
+
 /// Changes the stored library, keeping what other windows have saved in the meantime.
 pub fn update_library(change: impl FnOnce(&mut Library)) -> FileResult {
     let update = || -> Result<Library, LibraryError> {
         let folder = library::data_folder()?;
-        let mut library = Library::load(&folder).unwrap_or_default();
+        let mut library = load_for_change(&folder)?;
         change(&mut library);
         library.save(&folder)?;
         Ok(library)
@@ -244,6 +269,7 @@ pub fn open_project(path: PathBuf) -> FileResult {
             document,
             project_path: Some(path),
             metadata: Metadata::default(),
+            removes_background: false,
         })),
         Err(reason) => FileResult::Notice(tf!("Can't open the project: {reason}", reason = reason)),
     }
@@ -254,6 +280,7 @@ pub fn open_in_editor(
     path: &Path,
     change: Reorientation,
     pasted: Option<Arc<PixelBuffer>>,
+    removes_background: bool,
 ) -> FileResult {
     let image = match pasted {
         Some(pixels) => Ok((pixels, Metadata::default())),
@@ -273,6 +300,7 @@ pub fn open_in_editor(
                 name,
                 project_path: None,
                 metadata,
+                removes_background,
             }))
         }
         Err(error) => FileResult::Notice(tf!("Can't edit this image: {error}", error = error)),
@@ -287,6 +315,20 @@ pub fn open_layer(path: &Path) -> FileResult {
         },
         Err(error) => FileResult::Notice(tf!("Can't add this image: {error}", error = error)),
     }
+}
+
+/// Asks for an image to put behind `layer`. `None` if the user cancels.
+pub fn pick_background(session: u64, layer: LayerId) -> Option<FileResult> {
+    let path = platform::pick_image()?;
+    Some(match open_layer(&path) {
+        FileResult::LayerReady { name, image } => FileResult::BackgroundReady {
+            session,
+            layer,
+            name,
+            image,
+        },
+        problem => problem,
+    })
 }
 
 /// Asks for a path unless there is one already. `None` if the user cancels.

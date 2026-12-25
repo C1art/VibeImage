@@ -1,17 +1,15 @@
 # Windows CI: format, lint and test, build the installer when it is wanted, and release
 #
-# Runs when work lands on dev, for pull requests into main, or when started by hand, to keep usage
-# low. The installer is built for all of these except pushes to dev, which need "[installer]" in
-# the commit message.
-# Merging into main publishes the installer as the release of the version in Cargo.toml.
+# Every commit is tested once, when it lands on dev. A pull request into main shows that result.
+# The installer is built next to the tests while the version in Cargo.toml has no release yet, when
+# "[installer]" is in the commit message, or when started by hand.
+# Merging into main publishes the installer as the release of that version.
 name: Windows
 
 on:
   push:
     branches: [dev, main]
     paths-ignore: ["**.md", LICENSE, .gitignore]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 # A newer push cancels a run still in progress, but never a release.
@@ -26,25 +24,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      is_released: ${{ steps.version.outputs.is_released }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Version has not been released yet
+      - name: Look for a release of this version
         id: version
-        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-        shell: pwsh
         run: |
-          $match = Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1
-          $tag = "v" + $match.Matches[0].Groups[1].Value
-          $released = git ls-remote --tags origin "refs/tags/$tag"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($released) { Write-Error "$tag is already released, raise the version in Cargo.toml"; exit 1 }
-          "tag=$tag" >> $env:GITHUB_OUTPUT
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          found=$(git ls-remote --tags origin "refs/tags/$tag")
+          if [ -z "$found" ]; then is_released=false; else is_released=true; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "is_released=$is_released" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$is_released" = true ]; then
+            echo "::error::$tag is already released, raise the version in Cargo.toml"
+            exit 1
+          fi
+
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      # Only debuggers need it, and it makes building, linking and caching slower.
+      CARGO_PROFILE_DEV_DEBUG: "none"
+    steps:
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -63,12 +72,15 @@ jobs:
 
       # Windows draws without a graphics card too, so this checks the shaders with DirectX.
       - name: Test drawing
-        run: cargo test -p render --locked -- --ignored
+        run: cargo test --workspace --locked --test draw -- --ignored
+
+      - name: Updates and AI models can be downloaded
+        run: cargo test --workspace --locked github_can_be_reached -- --ignored
 
   installer:
-    needs: check
+    needs: version
     if: >-
-      github.event_name != 'push' || github.ref == 'refs/heads/main' ||
+      github.event_name != 'push' || needs.version.outputs.is_released == 'false' ||
       contains(github.event.head_commit.message, '[installer]')
     runs-on: windows-latest
     timeout-minutes: 45
@@ -81,9 +93,6 @@ jobs:
 
       - name: Release build
         run: cargo build --release --locked -p app
-
-      - name: Update check reaches GitHub
-        run: cargo test -p update --locked -- --ignored
 
       - name: Installer
         shell: pwsh
@@ -134,7 +143,7 @@ jobs:
           retention-days: 14
 
   release:
-    needs: [check, installer]
+    needs: [version, check, installer]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -148,9 +157,9 @@ jobs:
       - name: Publish the release and its tag
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ needs.check.outputs.tag }}
+          tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: VibeImage ${{ needs.check.outputs.tag }}
+          name: VibeImage ${{ needs.version.outputs.tag }}
           files: "*-setup.exe"
           fail_on_unmatched_files: true
           generate_release_notes: true

@@ -2,8 +2,8 @@ use std::{path::PathBuf, sync::Arc};
 
 use compose::{Composer, PixelArea, scaled_canvas};
 use document::{
-    Alignment, BlendMode, CopySource, CopyStroke, Document, Layer, LayerContent, Mask, Obscure,
-    Outline, Point, Region, RegionShape, Retouch, Shadow, ShapeContent, ShapeKind, Stroke,
+    Alignment, BlendMode, CopySource, CopyStroke, Document, Layer, LayerContent, Mask, MaskEdges,
+    Obscure, Outline, Point, Region, RegionShape, Retouch, Shadow, ShapeContent, ShapeKind, Stroke,
     StrokeMode, TextContent,
 };
 use pixels::{Coverage, PixelBuffer, Rgba8, Size};
@@ -151,6 +151,7 @@ fn masks_hide_and_reveal() {
             stroke(StrokeMode::Paint, &[(5.0, 10.0), (15.0, 10.0)], 8.0, 1.0),
             stroke(StrokeMode::Erase, &[(15.0, 10.0)], 4.0, 1.0),
         ],
+        ..Mask::default()
     });
     let result = render(&document);
     let alpha = |x, y| result.get(x, y).unwrap().0[3];
@@ -171,6 +172,7 @@ fn shapes_of_masks_line_up_at_every_size() {
         starts_hidden: false,
         shape: Some(Arc::new(Coverage::new(size, values).unwrap())),
         strokes: vec![stroke(StrokeMode::Paint, &[(400.0, 400.0)], 80.0, 1.0)],
+        ..Mask::default()
     });
     for scale in [1.0, 0.25] {
         // Asking for a part of the image exercises a mask that doesn't start at its corner.
@@ -188,6 +190,87 @@ fn shapes_of_masks_line_up_at_every_size() {
         assert_eq!(alpha(2996.0, 1996.0), 200);
     }
     assert_eq!(render(&document).get(400, 400), Some(RED));
+}
+
+/// In the middle, with a soft edge that is ten pixels wide.
+fn disk(size: Size, radius: f32) -> Arc<Coverage> {
+    let values = (0..size.width * size.height)
+        .map(|index| {
+            let (x, y) = (index % size.width, index / size.width);
+            let x = x as f32 + 0.5 - size.width as f32 / 2.0;
+            let y = y as f32 + 0.5 - size.height as f32 / 2.0;
+            let share = (radius - x.hypot(y)) / 10.0 + 0.5;
+            (share.clamp(0.0, 1.0) * 255.0) as u8
+        })
+        .collect();
+    Arc::new(Coverage::new(size, values).unwrap())
+}
+
+#[test]
+fn clean_edges_lose_the_color_of_the_background() {
+    // Green in front of blue, mixed at the edge.
+    let size = Size::new(300, 300);
+    let shape = disk(size, 90.0);
+    let data = shape
+        .values()
+        .iter()
+        .flat_map(|&share| [0, share, 255 - share, 255])
+        .collect();
+    let image = PixelBuffer::from_rgba(size, data).unwrap();
+    let mut document = Document::from_image("Photo", Arc::new(image));
+    let id = document.layers()[0].id();
+    let mask = Mask {
+        enabled: true,
+        shape: Some(shape),
+        ..Mask::default()
+    };
+    let bluest = |document: &Document| {
+        let result = render(document);
+        let visible = result.pixels().iter().filter(|pixel| pixel[3] > 12);
+        visible.map(|pixel| pixel[2]).max().unwrap()
+    };
+    document.layer_mut(id).unwrap().mask = Some(mask);
+    assert!(bluest(&document) > 200);
+    let mask = document.layer_mut(id).unwrap().mask.as_mut().unwrap();
+    mask.edges.cleans_colors = true;
+    assert!(bluest(&document) < 40, "{}", bluest(&document));
+
+    // The brush brings back what was really there.
+    let mask = document.layer_mut(id).unwrap().mask.as_mut().unwrap();
+    let points = [(150.0, 60.0)];
+    mask.strokes = vec![stroke(StrokeMode::Paint, &points, 30.0, 1.0)];
+    let result = render(&document);
+    assert_eq!(result.get(150, 52), Some(BLUE));
+    let Some(Rgba8([_, green, blue, 255])) = result.get(150, 60) else {
+        panic!("still hidden");
+    };
+    assert!((90..165).contains(&green) && (90..165).contains(&blue));
+}
+
+#[test]
+fn edges_of_masks_can_be_moved_and_softened() {
+    let size = Size::new(200, 200);
+    let mut document =
+        Document::from_image("Photo", Arc::new(PixelBuffer::filled(size, RED).unwrap()));
+    let id = document.layers()[0].id();
+    let mut alpha = |shift: f32, softness: f32, x: u32| {
+        document.layer_mut(id).unwrap().mask = Some(Mask {
+            enabled: true,
+            shape: Some(disk(size, 60.0)),
+            edges: MaskEdges {
+                shift,
+                softness,
+                cleans_colors: false,
+            },
+            ..Mask::default()
+        });
+        render(&document).get(x, 100).unwrap().0[3]
+    };
+    // The disk ends at 160, give or take 5.
+    assert!((100..156).contains(&alpha(0.0, 0.0, 160)));
+    assert_eq!((alpha(-12.0, 0.0, 154), alpha(-12.0, 0.0, 140)), (0, 255));
+    assert_eq!((alpha(10.0, 0.0, 168), alpha(10.0, 0.0, 180)), (255, 0));
+    assert!(alpha(0.0, 8.0, 168) > 20 && alpha(0.0, 8.0, 152) < 235);
 }
 
 #[test]
@@ -387,7 +470,28 @@ fn changes() -> Vec<(&'static str, Change)> {
                 starts_hidden: false,
                 shape: None,
                 strokes: vec![stroke(StrokeMode::Erase, &[(200.0, 150.0)], 90.0, 0.2)],
+                ..Mask::default()
             });
+        }),
+        ("mask with a shape", |l| {
+            let mask = l.mask.as_mut().unwrap();
+            mask.shape = Some(disk(Size::new(400, 300), 120.0));
+        }),
+        ("clean edges", |l| {
+            l.mask.as_mut().unwrap().edges.cleans_colors = true;
+        }),
+        ("moved edges", |l| {
+            let edges = &mut l.mask.as_mut().unwrap().edges;
+            (edges.shift, edges.softness) = (-3.0, 2.0);
+        }),
+        ("paint again", |l| {
+            let points = [(120.0, 60.0), (200.0, 40.0)];
+            l.retouches.push(Retouch::Stroke(stroke(
+                StrokeMode::Paint,
+                &points,
+                40.0,
+                1.0,
+            )));
         }),
         ("effects", |l| {
             l.effects.outline = Some(Outline {
@@ -557,7 +661,43 @@ fn erasing_and_masking_follow_the_opacity_of_the_brush() {
         starts_hidden: false,
         shape: None,
         strokes: vec![faint(StrokeMode::Erase)],
+        ..Mask::default()
     });
     // Eighty percent, twice.
     assert_eq!(render(&document).get(10, 10).unwrap().0[3], 163);
+}
+
+#[test]
+fn backdrops_have_nothing_of_the_subject() {
+    let size = Size::new(200, 120);
+    let mut image = PixelBuffer::filled(size, Rgba8([20, 90, 200, 255])).unwrap();
+    let mut shape = vec![0; 200 * 120];
+    for y in 30..90 {
+        for x in 60..140 {
+            image.pixels_mut()[y * 200 + x] = [250, 40, 10, 255];
+            shape[y * 200 + x] = 255;
+        }
+    }
+    let mut document = Document::from_image("Photo", Arc::new(image));
+    let id = document.layers()[0].id();
+    document.layer_mut(id).unwrap().mask = Some(Mask {
+        enabled: true,
+        shape: Some(Arc::new(Coverage::new(size, shape).unwrap())),
+        ..Mask::default()
+    });
+    let mut composer = Composer::new();
+    let backdrop = composer.backdrop(&document.layers()[0]).unwrap();
+    assert_eq!(backdrop.size(), size);
+    for pixel in backdrop.pixels() {
+        assert!(pixel[0].abs_diff(20) < 3 && pixel[2].abs_diff(200) < 3 && pixel[3] == 255);
+    }
+
+    // The hidden parts can be hinted at, without changing anything for good.
+    let corner = |composer: &mut Composer| composer.render(&document, 1.0).unwrap().pixels()[0];
+    assert_eq!(corner(&mut composer)[3], 0);
+    composer.revealed = Some(id);
+    let [r, g, b, a] = corner(&mut composer);
+    assert!([r, g, b] == [20, 90, 200] && (60..120).contains(&a));
+    composer.revealed = None;
+    assert_eq!(corner(&mut composer)[3], 0);
 }
